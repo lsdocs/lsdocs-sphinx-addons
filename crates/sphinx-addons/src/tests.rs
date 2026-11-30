@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use lsdocs_plugin_sdk::doctree::{Document, Node, plain_text};
-use lsdocs_plugin_sdk::protocol::{Diagnostic, InitializeParams, SiteInfo};
+use lsdocs_plugin_sdk::protocol::{Diagnostic, InitializeParams, ProjectInfo};
 use lsdocs_plugin_sdk::testing::{context_with_parsers, run_transform_in};
 use serde_json::{Value, json};
 
@@ -48,10 +48,10 @@ async fn build_site(
     names.sort();
     let init = lsdocs_plugin_sdk::Setup::with_settings(
         InitializeParams {
-            site: SiteInfo {
+            project: ProjectInfo {
                 files: names,
                 source_dir: source_dir.map(str::to_owned),
-                ..SiteInfo::default()
+                ..ProjectInfo::default()
             },
             ..InitializeParams::default()
         },

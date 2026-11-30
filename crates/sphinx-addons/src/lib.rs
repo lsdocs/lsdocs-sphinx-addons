@@ -178,7 +178,7 @@ impl Default for Options {
 }
 
 impl Options {
-    /// The options given in the site config (null for none).
+    /// The options given in the project config (null for none).
     pub fn read(value: &Value) -> Result<Self, PluginError> {
         if value.is_null() {
             return Ok(Self::default());
@@ -480,7 +480,7 @@ fn expand(
     options: &Options,
     ctx: &Context,
 ) -> (directives::Notes, Vec<Diagnostic>) {
-    let mut cx = directives::Expand::new(options, &document.source, ctx.site());
+    let mut cx = directives::Expand::new(options, &document.source, ctx.project());
     cx.document(document);
     (cx.notes, cx.diagnostics)
 }
@@ -525,7 +525,7 @@ impl Transformer for SphinxAddons {
         let mut document = params.document;
         directives::std_domain::parse_pieces(&mut document, ctx).await;
         let (notes, mut diagnostics) = expand(&mut document, &options, ctx);
-        let site = roles::Site::new(&params.collected, &ctx.site().files, &options);
+        let site = roles::Site::new(&params.collected, &ctx.project().files, &options);
         // The pages toctrees name are this page's children in the
         // navigation (`transform-nav`), unless the page says otherwise.
         let named = site.toctree_documents(&document.source);
