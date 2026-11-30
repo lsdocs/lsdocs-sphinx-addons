@@ -9,7 +9,7 @@ use lsdocs_plugin_sdk::doctree::{
     Admonition, Anchor, Caption, CodeBlock, Custom, Document, Figure, List, Math, Node, Paragraph,
     Span, Strong, text,
 };
-use lsdocs_plugin_sdk::protocol::{Diagnostic, SiteInfo};
+use lsdocs_plugin_sdk::protocol::{Diagnostic, ProjectInfo};
 use serde_json::{Value, json};
 
 use crate::{Options, warning};
@@ -113,7 +113,7 @@ pub(crate) struct Expand<'a> {
     options: &'a Options,
     /// The document's source path.
     source: String,
-    site: &'a SiteInfo,
+    project: &'a ProjectInfo,
     /// The language a `highlight` directive set.
     highlight: Option<String>,
     /// The program a `program` directive set, for options.
@@ -162,11 +162,11 @@ fn is_directive(kind: &str) -> bool {
 }
 
 impl<'a> Expand<'a> {
-    pub fn new(options: &'a Options, source: &str, site: &'a SiteInfo) -> Self {
+    pub fn new(options: &'a Options, source: &str, project: &'a ProjectInfo) -> Self {
         Self {
             options,
             source: source.to_owned(),
-            site,
+            project,
             highlight: options.highlight_language.clone(),
             program: None,
             ids: std::collections::BTreeSet::new(),
@@ -641,7 +641,7 @@ impl<'a> Expand<'a> {
     /// The file `path` names: relative to this document's directory, or
     /// to the source directory with a leading `/`.
     fn resolve_file(&mut self, path: &str) -> Option<std::path::PathBuf> {
-        let dir = self.site.source_dir.as_deref()?;
+        let dir = self.project.source_dir.as_deref()?;
         let relative = match path.strip_prefix('/') {
             Some(rest) => rest.to_owned(),
             None => match self.source.rsplit_once('/') {
