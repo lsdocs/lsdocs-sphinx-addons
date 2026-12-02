@@ -1,7 +1,8 @@
 # lsdocs-sphinx-addons
 
-Part of [lsdocs](https://github.com/lsdocs), a static-site generator whose
-parsers, transformers and renderers are plugins.
+Part of [lsdocs](https://github.com/lsdocs), a documentation processor
+built on an LSP-style protocol, whose parsers, transformers and renderers
+are plugins.
 
 `crates/sphinx-addons` (`lsdocs-sphinx-addons`, builtin `sphinx-addons`):
 the directives and roles Sphinx adds to docutils (code blocks and
