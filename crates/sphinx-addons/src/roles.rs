@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::directives::{Notes, glob};
 use crate::{Options, warning};
 
-/// The roles handled here (besides the `extlinks` ones).
+/// The roles handled here.
 pub(crate) const NAMES: &[&str] = &[
     "ref",
     "doc",
@@ -120,6 +120,7 @@ pub(crate) fn anchors(document: &Document) -> Vec<String> {
             Node::Heading(h) => h.id.clone(),
             Node::Figure(f) => f.id.clone(),
             Node::Anchor(a) => Some(a.id.clone()),
+            Node::ObjectTarget(o) => Some(o.id.clone()),
             _ => None,
         })
         .collect()
@@ -455,21 +456,6 @@ impl<'a> Site<'a> {
         };
         let (title, target) = split_title(raw);
         let shown = title.clone().unwrap_or_else(|| target.clone());
-        if let Some(ext) = self.options.extlinks.get(name) {
-            let url = ext.url.replace("%s", &target);
-            let label = match (&title, &ext.caption) {
-                (Some(title), _) => title.clone(),
-                (None, Some(caption)) => caption.replace("%s", &target),
-                (None, None) => url.clone(),
-            };
-            return vec![Node::Link(Link {
-                span,
-                url,
-                title: None,
-                target: None,
-                children: plain(&label),
-            })];
-        }
         match name {
             "ref" => vec![self.reference(&target, title.as_deref(), span)],
             "doc" if target == "genindex" && self.has_index => {
@@ -481,14 +467,18 @@ impl<'a> Site<'a> {
                     let children = title.map(|t| plain(&t)).unwrap_or_default();
                     vec![self.link_to(source, &doc, None, children, span)]
                 }
-                None => {
-                    out.push(warning(span, format!("unknown document: {target:?}")));
-                    plain(&shown)
-                }
+                None => vec![pending(
+                    "doc",
+                    &target,
+                    title.is_some(),
+                    Vec::new(),
+                    plain(&shown),
+                    span,
+                )],
             },
             "numref" => self.numref(&target, title.as_deref(), source, span, out),
             "option" | "envvar" | "confval" | "token" | "keyword" => {
-                self.std_object(c, name, title.as_deref(), &target, source, out)
+                self.std_object(c, name, title.as_deref(), &target, source)
             }
             "term" => {
                 let key = target.to_lowercase();
@@ -496,10 +486,14 @@ impl<'a> Site<'a> {
                     Some((doc, anchor)) => {
                         vec![self.link_to(source, doc, anchor.as_str(), plain(&shown), span)]
                     }
-                    None => {
-                        out.push(warning(span, format!("term not in glossary: {target:?}")));
-                        plain(&shown)
-                    }
+                    None => vec![pending(
+                        "term",
+                        &target,
+                        title.is_some(),
+                        Vec::new(),
+                        plain(&shown),
+                        span,
+                    )],
                 }
             }
             "eq" => match self.find("equations", &target) {
@@ -523,11 +517,14 @@ impl<'a> Site<'a> {
                     let children = title.map(|t| plain(&t)).unwrap_or_default();
                     vec![self.link_to(source, &doc, None, children, span)]
                 } else {
-                    out.push(warning(
+                    vec![pending(
+                        "any",
+                        &target,
+                        title.is_some(),
+                        Vec::new(),
+                        plain(&shown),
                         span,
-                        format!("'any' reference target not found: {target}"),
-                    ));
-                    plain(&shown)
+                    )]
                 }
             }
             "download" => {
@@ -667,26 +664,19 @@ impl<'a> Site<'a> {
                 children: vec![text(title.unwrap_or("Index"))],
             });
         }
-        let label = self.label(target);
+        // A numbered figure, table or code block shows its caption.
         let children = match title {
             Some(t) => vec![text(t)],
             None => self
-                .find("numbers", &label)
+                .find("numbers", &self.label(target))
                 .and_then(|(_, n)| n["caption"].as_str())
                 .filter(|c| !c.is_empty())
                 .map(|c| vec![text(c)])
                 .unwrap_or_default(),
         };
-        Node::Link(Link {
-            span,
-            url: format!("#{label}"),
-            title: None,
-            target: Some(LinkTarget {
-                label: Some(label),
-                ..LinkTarget::default()
-            }),
-            children,
-        })
+        // Resolved by `transform-links` (labels of this project) or an
+        // inventory plugin.
+        pending("ref", target, title.is_some(), Vec::new(), children, span)
     }
 
     fn numref(
@@ -721,11 +711,14 @@ impl<'a> Site<'a> {
                     .replace("{name}", name.as_deref().unwrap_or_default());
                 return vec![self.link_to(source, doc, Some(&label), vec![text(label_text)], span)];
             }
-            out.push(warning(
+            return vec![pending(
+                "numref",
+                target,
+                title.is_some(),
+                Vec::new(),
+                shown,
                 span,
-                format!("undefined label or unnumbered target: {target:?}"),
-            ));
-            return shown;
+            )];
         };
         let number = info["number"].as_u64().unwrap_or_default().to_string();
         let caption = info["caption"].as_str().unwrap_or_default();
@@ -743,9 +736,8 @@ impl<'a> Site<'a> {
     }
 
     /// A reference of the standard domain (`option`, `envvar`, `confval`,
-    /// `token`, `keyword`): a link around the code it shows, or the code
-    /// alone if nothing has the name (a warning, except for `envvar` and
-    /// `token`, as Sphinx).
+    /// `token`, `keyword`): a link around the code it shows, or, if
+    /// nothing here has the name, a pending reference showing the code.
     fn std_object(
         &self,
         c: &Custom,
@@ -753,7 +745,6 @@ impl<'a> Site<'a> {
         title: Option<&str>,
         target: &str,
         source: &str,
-        out: &mut Vec<Diagnostic>,
     ) -> Vec<Node> {
         let span = c.span;
         let (target, shown) = if name == "token" {
@@ -798,16 +789,15 @@ impl<'a> Site<'a> {
         match found {
             Some((doc, id)) => vec![self.link_to(source, doc, Some(&id), code, span)],
             None => {
-                let message = match name {
-                    "option" => Some(format!("unknown option: {target:?}")),
-                    "keyword" => Some(format!("unknown keyword: {target:?}")),
-                    "confval" => Some(format!("'confval' reference target not found: {target}")),
-                    _ => None,
-                };
-                if let Some(message) = message {
-                    out.push(warning(span, message));
-                }
-                code
+                // An option is looked up in its program.
+                let scope = c
+                    .attrs
+                    .get("program")
+                    .and_then(Value::as_str)
+                    .filter(|_| name == "option")
+                    .map(|p| vec![p.to_owned()])
+                    .unwrap_or_default();
+                vec![pending(name, &target, title.is_some(), scope, code, span)]
             }
         }
     }
@@ -1581,5 +1571,28 @@ fn list(items: Vec<Node>) -> Node {
         ordered: false,
         start: None,
         children: items,
+    })
+}
+
+/// A `std` reference left for a resolver: `transform-links` for this
+/// project's labels, an inventory plugin for other projects' objects. With
+/// none, it shows `children`.
+fn pending(
+    role: &str,
+    target: &str,
+    explicit: bool,
+    scope: Vec<String>,
+    children: Vec<Node>,
+    span: Option<Span>,
+) -> Node {
+    Node::PendingReference(lsdocs_plugin_sdk::doctree::PendingReference {
+        span,
+        domain: "std".to_owned(),
+        role: role.to_owned(),
+        target: target.to_owned(),
+        scope,
+        explicit,
+        attrs: Default::default(),
+        children,
     })
 }

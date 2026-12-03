@@ -12,7 +12,7 @@ use lsdocs_plugin_sdk::doctree::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use super::{Expand, Parts, anchor, paragraph};
+use super::{Expand, Parts, anchor, object_target, paragraph};
 
 /// The attribute holding the pieces of a directive the host parsed
 /// (`parse_pieces`), by `piece_key`.
@@ -580,7 +580,7 @@ impl Expand<'_> {
                     d.span,
                 );
                 first.get_or_insert_with(|| text.to_lowercase());
-                let mut children = vec![anchor(&id)];
+                let mut children = vec![object_target(&id, "term", &text)];
                 children.extend(inline);
                 nodes.push(Node::DefinitionTerm(DefinitionTerm {
                     span: d.span,
@@ -642,7 +642,15 @@ impl Expand<'_> {
                     let names = self.option_signature(&signature, d.span, &mut term);
                     if indexed && !names.is_empty() {
                         let ids = self.option_targets(&names, entries, d.span);
-                        let mut targets: Vec<Node> = ids.iter().map(|id| anchor(id)).collect();
+                        let program = self.program.clone();
+                        let mut targets: Vec<Node> = ids
+                            .iter()
+                            .zip(&names)
+                            .map(|(id, option)| {
+                                let name = option_key(program.as_deref(), option);
+                                object_target(id, "cmdoption", name.trim_start())
+                            })
+                            .collect();
                         anchors.extend(targets.iter().cloned());
                         targets.append(&mut term);
                         term = targets;
@@ -663,7 +671,7 @@ impl Expand<'_> {
                         } else {
                             &mut self.notes.confvals
                         };
-                        collected.entry(name).or_insert_with(|| id.clone());
+                        collected.entry(name.clone()).or_insert_with(|| id.clone());
                         if entries {
                             self.add_index_entries(
                                 vec![(field.to_owned(), entry, false)],
@@ -671,8 +679,9 @@ impl Expand<'_> {
                                 d.span,
                             );
                         }
-                        anchors.push(anchor(&id));
-                        term.insert(0, anchor(&id));
+                        let target = object_target(&id, kind, &name);
+                        anchors.push(target.clone());
+                        term.insert(0, target);
                     }
                 }
             }
@@ -854,8 +863,11 @@ impl Expand<'_> {
                 } else {
                     format!("{group}:{production}")
                 };
-                self.notes.tokens.entry(key).or_insert_with(|| id.clone());
-                line.push(anchor(&id));
+                self.notes
+                    .tokens
+                    .entry(key.clone())
+                    .or_insert_with(|| id.clone());
+                line.push(object_target(&id, "token", &key));
                 line.push(Node::Strong(Strong {
                     span: None,
                     children: vec![plain(production)],

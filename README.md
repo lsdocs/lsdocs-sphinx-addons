@@ -17,6 +17,18 @@ lsdocs-parser-rst and lsdocs-parser-markdown (its MyST dialect).
 Its settings and behavior are described in the lsdocs documentation
 (https://lsdocs.github.io, "sphinx-addons").
 
+## Migrating
+
+- `extlinks` moved to the `ext-links` plugin: move each `[extlinks.<role>]`
+  table to `ext-links`' settings as `[links.<role>]`, same `url` and
+  `caption`.
+- `ref` and unresolved `doc`, `numref`, `term`, `any`, `option`,
+  `envvar`, `confval`, `token` and `keyword` references are now
+  `pending_reference` nodes (resolved by `transform-links` and inventory
+  plugins) instead of links or plain text with a warning; the targets the
+  standard domain's directives and glossaries make are `object_target`
+  nodes instead of anchors.
+
 ## Known limitations
 
 - `doc` and `toctree` know the documents the plugin collected from: the
