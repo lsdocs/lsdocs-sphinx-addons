@@ -48,9 +48,14 @@
 //!
 //! Roles:
 //!
+//! A reference whose target this project does not have (except `eq` and
+//! `download`) is left as a `std` pending reference showing its text, for
+//! an inventory plugin such as `ext-ref`; the host warns about those left
+//! unresolved.
+//!
 //! | Role | Result |
 //! |---|---|
-//! | `ref` | A link to a label anywhere in the site (`` :ref:`text <label>` ``). Without text, `transform-links` fills in the title of what it points to (a figure's caption, for figures). |
+//! | `ref` | A `std:ref` pending reference to a label (`` :ref:`text <label>` ``), which `transform-links` makes a link to a label of this project (without text, showing the title of what it points to; a figure's caption, for figures), or an inventory plugin to another project's. |
 //! | `doc` | A link to another document, by its path without extension, relative to this one or (with a leading `/`) to the source directory. |
 //! | `numref` | A link to a numbered figure, table or code block, as "Fig. 2" (`numfig_format`), or with the text given (`%s` or `{number}` for the number, `{name}` for the caption). Needs `numfig`. |
 //! | `term` | A link to a glossary term. |
@@ -68,7 +73,6 @@
 //! | `envvar` | A link to an environment variable, around its code, with an index entry. |
 //! | `confval`, `token` | A link to a configuration value or grammar token (`group:name`; `~group:name` shows `name`), around its code. |
 //! | `keyword` | A link to a label, around its code. |
-//! | the `extlinks` names | Links built from a URL pattern, as `sphinx.ext.extlinks` does. |
 //!
 //! `custom` inlines have the attribute `inline: true` (and `html_tag`,
 //! `title` where they apply), which `render-html` draws as inline
@@ -87,7 +91,6 @@
 //! | `highlight_language` | none | Language of code blocks with none (until a `highlight` directive). |
 //! | `show_authors` | `false` | Show `sectionauthor` and `codeauthor`. |
 //! | `manpages_url` | none | URL pattern for `manpage` (`{page}`, `{section}`, `{path}`). |
-//! | `extlinks` | `{}` | Roles making links: `{ issue = { url = "https://example.com/issues/%s", caption = "#%s" } }`. |
 //! | `toctree_nav` | `true` | Set `nav_children` from toctrees. |
 //! | `option_emphasise_placeholders` | `false` | Emphasize the `{placeholders}` of `option` signatures (`--output={FILE}`), as `samp` does, without their braces. |
 //!
@@ -121,7 +124,7 @@ pub fn plugin() -> Plugin {
     Plugin::new("sphinx-addons", env!("CARGO_PKG_VERSION"))
         .settings(lsdocs_plugin_sdk::config::settings_toml_as::<Options>)
         .transformer(SphinxAddons)
-        .syntax(|setup: &Setup| syntax(&Options::read(&setup.settings).unwrap_or_default()))
+        .syntax(|_: &Setup| syntax())
         .cacheable()
 }
 
@@ -142,20 +145,8 @@ pub(crate) struct Options {
     pub highlight_language: Option<String>,
     pub show_authors: bool,
     pub manpages_url: Option<String>,
-    pub extlinks: BTreeMap<String, ExtLink>,
     pub toctree_nav: bool,
     pub option_emphasise_placeholders: bool,
-}
-
-/// An `extlinks` entry.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ExtLink {
-    /// The URL, with `%s` for the role's text.
-    pub url: String,
-    /// The link text, with `%s` for the role's text; the URL if none.
-    #[serde(default)]
-    pub caption: Option<String>,
 }
 
 impl Default for Options {
@@ -170,7 +161,6 @@ impl Default for Options {
             highlight_language: None,
             show_authors: false,
             manpages_url: None,
-            extlinks: BTreeMap::new(),
             toctree_nav: true,
             option_emphasise_placeholders: false,
         }
@@ -235,7 +225,7 @@ fn code_options() -> Vec<(&'static str, OptionSyntax)> {
 }
 
 /// The directives and roles the plugin handles.
-pub(crate) fn syntax(options: &Options) -> Syntax {
+pub(crate) fn syntax() -> Syntax {
     use OptionSyntax::{Flag, Required, Value};
     let blocks = ContentSyntax::Blocks;
     let mut directives = Vec::new();
@@ -453,11 +443,6 @@ pub(crate) fn syntax(options: &Options) -> Syntax {
     for name in directives::std_domain::DOMAIN_ROLES {
         roles.push(RoleSyntax {
             name: format!("std:{name}"),
-        });
-    }
-    for name in options.extlinks.keys() {
-        roles.push(RoleSyntax {
-            name: name.to_lowercase(),
         });
     }
     Syntax { directives, roles }

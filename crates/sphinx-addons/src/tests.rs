@@ -30,7 +30,9 @@ async fn build_site(
     options: Value,
     source_dir: Option<&str>,
 ) -> Vec<(Document, Vec<Diagnostic>)> {
-    let syntax = syntax(&Options::read(&options).unwrap());
+    // Settings are checked here, as the host does before the build.
+    Options::read(&options).unwrap();
+    let syntax = syntax();
     let mut documents = Vec::new();
     let mut names: Vec<String> = assets.iter().map(|a| (*a).to_owned()).collect();
     for (source, text) in files {
@@ -281,7 +283,7 @@ async fn glossary_terms_and_references() {
     let list = &t[0]["children"][0]["children"];
     assert_eq!(
         list[0]["children"][0],
-        json!({"type": "anchor", "id": "term-Apple"})
+        json!({"type": "object_target", "id": "term-Apple", "domain": "std", "kind": "term", "name": "Apple"})
     );
     assert_eq!(list[2]["children"][0]["id"], "term-Zebra");
     // numfig numbers the caption.
@@ -307,13 +309,27 @@ async fn glossary_terms_and_references() {
             json!(["terms.rst#fig-one", {"document": "terms.rst", "anchor": "fig-one"}, "Fig. 1"]),
             json!(["terms.rst#fig-one", {"document": "terms.rst", "anchor": "fig-one"}, "Figure 1: The caption."]),
             json!(["terms.rst#equation-euler", {"document": "terms.rst", "anchor": "equation-euler"}, "(1)"]),
-            json!(["#fig-one", {"label": "fig-one"}, "The caption."]),
-            json!(["#fig-one", {"label": "fig-one"}, "text"]),
             json!(["terms.rst", {"document": "terms.rst"}, ""]),
             json!(["terms.rst#term-Apple", {"document": "terms.rst", "anchor": "term-Apple"}, "apple"]),
         ]
     );
-    // Problems are warnings, and the text stays.
+    // `ref` is left for `transform-links`, showing the caption or title.
+    let refs: Vec<_> = doc
+        .descendants()
+        .filter_map(|n| match n {
+            Node::PendingReference(r) => Some((r.target.clone(), plain_text(&r.children))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        refs,
+        [
+            ("fig-one".to_owned(), "The caption.".to_owned()),
+            ("fig-one".to_owned(), "text".to_owned()),
+        ]
+    );
+    // Misses are left for other resolvers, showing the text; a disabled
+    // `numref` is a warning.
     let out = build(
         &[("a.md", "{term}`nope` {doc}`nope` {numref}`x`\n")],
         Value::Null,
@@ -321,11 +337,7 @@ async fn glossary_terms_and_references() {
     .await;
     assert_eq!(
         messages(&out[0].1),
-        [
-            "term not in glossary: \"nope\"",
-            "unknown document: \"nope\"",
-            "numfig is disabled. :numref: is ignored."
-        ]
+        ["numfig is disabled. :numref: is ignored."]
     );
     assert_eq!(plain_text(&out[0].0.children), "nope nope x");
 }
@@ -408,17 +420,13 @@ async fn inline_roles() {
 }
 
 #[tokio::test]
-async fn hlist_centered_and_extlinks() {
-    let options =
-        json!({"extlinks": {"issue": {"url": "https://x.test/issues/%s", "caption": "#%s"}}});
+async fn hlist_and_centered() {
     let t = same(
         ".. hlist::\n   :columns: 2\n\n   * a\n   * b\n   * c\n\n\
-         .. centered:: Big *news*\n\n\
-         See :issue:`12` and :issue:`this one <13>`.\n",
+         .. centered:: Big *news*\n",
         "```{hlist}\n:columns: 2\n\n* a\n\n* b\n\n* c\n```\n\n\
-         ```{centered} Big *news*\n```\n\n\
-         See {issue}`12` and {issue}`this one <13>`.\n",
-        options,
+         ```{centered} Big *news*\n```\n",
+        Value::Null,
     )
     .await;
     assert_eq!(t[0]["kind"], "hlist");
@@ -431,10 +439,6 @@ async fn hlist_centered_and_extlinks() {
     assert_eq!(sizes, [2, 1]);
     assert_eq!(t[1]["kind"], "centered");
     assert_eq!(t[1]["children"][0]["children"][0]["type"], "strong");
-    let links = &t[2]["children"];
-    assert_eq!(links[1]["url"], "https://x.test/issues/12");
-    assert_eq!(links[1]["children"][0]["value"], "#12");
-    assert_eq!(links[3]["children"][0]["value"], "this one");
 }
 
 #[tokio::test]
@@ -508,10 +512,7 @@ async fn documents_are_the_parsed_files() {
     let (index, d) = &out[0];
     assert_eq!(
         messages(d),
-        [
-            "unknown document: \"old\"",
-            "toctree contains reference to nonexisting document \"old\"",
-        ]
+        ["toctree contains reference to nonexisting document \"old\"",]
     );
     let t = tree(index);
     let para = &t[0]["children"][1]["children"];
@@ -703,12 +704,14 @@ async fn numbered_toctrees_and_navigation() {
     assert_eq!(plain_text(&sub.children), "1.2. Sub");
 }
 
-/// The ids a tree's anchors have, in order.
+/// The ids a tree's anchors and object targets have, in order.
 fn anchor_ids(value: &Value) -> Vec<String> {
     let mut out = Vec::new();
     match value {
         Value::Object(map) => {
-            if map.get("type") == Some(&json!("anchor")) {
+            if map.get("type") == Some(&json!("anchor"))
+                || map.get("type") == Some(&json!("object_target"))
+            {
                 out.push(map["id"].as_str().unwrap().to_owned());
             }
             for v in map.values() {
@@ -811,7 +814,7 @@ async fn std_objects() {
     assert_eq!(t[3]["attrs"], json!({"objtype": "describe"}));
     // productionlist: drawn like a code block, `pre` around one `code`
     // holding the productions, a newline apart, the names aligned; a token
-    // no production names is its text (linked ones: `std_references`).
+    // no production names is pending (linked ones: `std_references`).
     let list = &t[4];
     assert_eq!(list["attrs"], json!({"group": "git", "html_tag": "pre"}));
     let code = &list["children"][0];
@@ -823,7 +826,9 @@ async fn std_objects() {
         json!({"type": "strong", "children": [{"type": "text", "value": "rev"}]})
     );
     assert_eq!(production[2]["value"], " ::= ");
-    assert_eq!(production[3], json!({"type": "text", "value": "name"}));
+    // A token no production names is left for other resolvers.
+    assert_eq!(production[3]["type"], "pending_reference");
+    assert_eq!(plain(&production[3]), "name");
     let continued = production
         .as_array()
         .unwrap()
@@ -868,15 +873,29 @@ async fn std_references() {
     )
     .await;
     let (use_md, d) = &out[1];
+    // Misses are left for other resolvers, an option with its program.
+    assert!(d.is_empty(), "{d:?}");
+    let t = tree(use_md);
+    let missed: Vec<_> = of_type(&t, "pending_reference")
+        .into_iter()
+        .map(|r| {
+            (
+                r["role"].clone(),
+                r["target"].clone(),
+                r.get("scope").cloned(),
+            )
+        })
+        .collect();
     assert_eq!(
-        messages(d),
+        missed,
         [
-            "unknown option: \"-x\"",
-            "unknown keyword: \"nope\"",
-            "'confval' reference target not found: nope",
+            (json!("option"), json!("-x"), Some(json!(["git-commit"]))),
+            (json!("keyword"), json!("nope"), None),
+            (json!("confval"), json!("nope"), None),
+            (json!("envvar"), json!("NOPE"), None),
+            (json!("token"), json!("nope"), None),
         ]
     );
-    let t = tree(use_md);
     assert_eq!(
         urls(&t),
         [
@@ -911,7 +930,8 @@ async fn std_references() {
     // A signature per line in reStructuredText, each with its targets
     // (`-V` is the second); tokens link within their group.
     let cli = tree(&out[0].0);
-    let version = &cli[0]["children"][1]["children"][0]["children"];
+    // (After the heading and the section's label.)
+    let version = &cli[0]["children"][2]["children"][0]["children"];
     assert_eq!(version[1]["children"][0]["id"], "cmdoption-V");
     assert!(urls(&cli).contains(&"#grammar-token-git-name".to_owned()));
 }
@@ -936,13 +956,12 @@ async fn std_objects_without_targets() {
         [
             "Malformed option description \"=bad\", should look like \"opt\", \"-opt args\", \
              \"--opt args\", \"/opt args\" or \"+opt args\"",
-            "unknown option: \"-a\"",
         ]
     );
     let t = tree(a);
     // No index: no target; no typesetting: the target alone.
     assert_eq!(anchor_ids(&t), ["cmdoption-b", "envvar-HIDDEN"]);
-    assert_eq!(t[2]["type"], "anchor");
+    assert_eq!(t[2]["type"], "object_target");
     // A malformed signature is shown as written.
     assert_eq!(plain(&t[3]), "=bad");
     // The index has HIDDEN (no typesetting keeps the entry), not -b.
@@ -1007,7 +1026,14 @@ async fn std_ids_are_unique() {
         ids.iter()
             .filter(|i| i.starts_with("envvar") || i.starts_with("cmdoption"))
             .collect::<Vec<_>>(),
-        ["envvar-0", "envvar-1", "cmdoption-v", "cmdoption-0"]
+        // The label first; the envvars it takes the id of get numbers.
+        [
+            "envvar-home",
+            "envvar-0",
+            "envvar-1",
+            "cmdoption-v",
+            "cmdoption-0"
+        ]
     );
 }
 
@@ -1117,4 +1143,137 @@ async fn glossary_index_and_spans() {
     assert_eq!(plain(entry), "env");
     assert_eq!(entry["children"][0]["type"], "link");
     assert_eq!(entry["children"][0]["children"][0]["type"], "strong");
+}
+
+/// The nodes of `type` in a tree, in order.
+fn of_type<'v>(value: &'v Value, ty: &str) -> Vec<&'v Value> {
+    let mut out = Vec::new();
+    match value {
+        Value::Object(map) => {
+            if map.get("type") == Some(&json!(ty)) {
+                out.push(value);
+            }
+            for v in map.values() {
+                out.extend(of_type(v, ty));
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                out.extend(of_type(v, ty));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+#[tokio::test]
+async fn ref_is_a_pending_reference() {
+    let out = build(
+        &[(
+            "a.md",
+            "(My Label)=\n# Title\n\n{ref}`My Label` and {ref}`there <elsewhere>`.\n",
+        )],
+        Value::Null,
+    )
+    .await;
+    let (a, d) = &out[0];
+    assert!(d.is_empty(), "{d:?}");
+    let t = tree(a);
+    let refs = of_type(&t, "pending_reference");
+    assert_eq!(refs.len(), 2, "{t:#}");
+    assert_eq!(
+        (&refs[0]["domain"], &refs[0]["role"], &refs[0]["target"]),
+        (&json!("std"), &json!("ref"), &json!("My Label"))
+    );
+    assert_eq!(refs[0].get("explicit"), None);
+    assert_eq!(refs[1]["target"], "elsewhere");
+    assert_eq!(refs[1]["explicit"], true);
+    assert_eq!(plain(refs[1]), "there");
+}
+
+#[tokio::test]
+async fn unknown_doc_is_a_pending_reference() {
+    let out = build(&[("a.md", "{doc}`nope`\n")], Value::Null).await;
+    let (a, d) = &out[0];
+    assert!(d.is_empty(), "{d:?}");
+    let t = tree(a);
+    let refs = of_type(&t, "pending_reference");
+    assert_eq!(
+        (&refs[0]["role"], &refs[0]["target"]),
+        (&json!("doc"), &json!("nope"))
+    );
+    assert_eq!(plain(refs[0]), "nope");
+}
+
+#[tokio::test]
+async fn unknown_term_is_a_pending_reference() {
+    let out = build(&[("a.md", "{term}`Nope`\n")], Value::Null).await;
+    let (a, d) = &out[0];
+    assert!(d.is_empty(), "{d:?}");
+    let t = tree(a);
+    let refs = of_type(&t, "pending_reference");
+    assert_eq!(
+        (&refs[0]["role"], &refs[0]["target"]),
+        (&json!("term"), &json!("Nope"))
+    );
+}
+
+#[tokio::test]
+async fn option_directive_is_an_object_target() {
+    let out = build(
+        &[(
+            "a.rst",
+            ".. program:: git\n\n.. option:: -v, --verbose\n\n.. envvar:: HOME\n",
+        )],
+        Value::Null,
+    )
+    .await;
+    let t = tree(&out[0].0);
+    let targets: Vec<(Value, Value, Value)> = of_type(&t, "object_target")
+        .into_iter()
+        .map(|o| (o["id"].clone(), o["kind"].clone(), o["name"].clone()))
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            (
+                json!("cmdoption-git-v"),
+                json!("cmdoption"),
+                json!("git -v")
+            ),
+            (
+                json!("cmdoption-git-verbose"),
+                json!("cmdoption"),
+                json!("git --verbose")
+            ),
+            (json!("envvar-HOME"), json!("envvar"), json!("HOME")),
+        ]
+    );
+    assert_eq!(of_type(&t, "object_target")[0]["domain"], "std");
+}
+
+#[tokio::test]
+async fn glossary_term_is_an_object_target() {
+    let out = build(
+        &[(
+            "a.rst",
+            ".. glossary::\n\n   Sphinx Term\n      Its meaning.\n",
+        )],
+        Value::Null,
+    )
+    .await;
+    let t = tree(&out[0].0);
+    let targets = of_type(&t, "object_target");
+    assert_eq!(targets.len(), 1, "{t:#}");
+    assert_eq!(
+        (&targets[0]["kind"], &targets[0]["name"]),
+        (&json!("term"), &json!("Sphinx Term"))
+    );
+}
+
+#[test]
+fn extlinks_setting_is_unknown() {
+    let err = Options::read(&json!({"extlinks": {}})).unwrap_err();
+    assert!(err.message().contains("extlinks"), "{err}");
 }

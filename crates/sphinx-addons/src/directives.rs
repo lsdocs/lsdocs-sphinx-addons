@@ -824,6 +824,19 @@ fn anchor(id: &str) -> Node {
     })
 }
 
+/// A target of the standard domain: `kind` (`cmdoption`, `envvar`,
+/// `term`, ...) named `name`, at `id`.
+fn object_target(id: &str, kind: &str, name: &str) -> Node {
+    Node::ObjectTarget(lsdocs_plugin_sdk::doctree::ObjectTarget {
+        span: None,
+        id: id.to_owned(),
+        domain: "std".to_owned(),
+        kind: kind.to_owned(),
+        name: name.to_owned(),
+        display: None,
+    })
+}
+
 fn paragraph(children: Vec<Node>, span: Option<Span>) -> Node {
     Node::Paragraph(Paragraph { span, children })
 }
