@@ -48,6 +48,11 @@ Its settings and behavior are described in the lsdocs documentation
   it that rewrites nodes inside a todo (extras' buttons, say) may run
   before or after it, so a `todolist` may copy that content either way.
   Heading text (for titles and section trees) is declared as `heading`.
+- `collect` and `titles` read `documents` (so other plugins' generated
+  pages are collected): a ported document generator in `resolve` listed
+  after this plugin is ordered before them, and so ahead of the index
+  page (its pages come before `genindex.md` and are collected), where
+  the legacy order put the index page first.
 - The exports `sphinx-addons-pages`, `sphinx-addons-titles` and
   `sphinx-addons-site` are named for the project, so two configured
   instances of the plugin clash at startup.

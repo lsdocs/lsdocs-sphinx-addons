@@ -206,9 +206,12 @@ pub fn plugin() -> Plugin {
             Titles,
         )
         .hook(
-            // `collect` and `titles` read the documents it writes, and it
-            // reads their exports: the flow goes both ways, so `after`
-            // puts it after them (it reads their exports).
+            // It reads the exports of `collect` and `titles`, which read
+            // the documents it writes, so data flow does not order the
+            // pairs; and `apply` (after `site`) writes what `collect`
+            // reads, a one-way flow that would order `apply`, and through
+            // it `site`, before `collect`. `after` keeps it after the
+            // hooks whose exports it reads.
             Hook::project("site", Stage::Resolve)
                 .reads_export(&PAGES)
                 .reads_export(&TITLES)
@@ -225,14 +228,16 @@ pub fn plugin() -> Plugin {
             // definitions and `confval`'s `:type:` and `:default:` are
             // parsed by the document's parser, and `todolist` copies the
             // todos' content, so the kinds it inserts are not known.
-            // Writing anything, it writes what `site` reads, and it reads
-            // the export `site` writes: the flow goes both ways, so
-            // `after` puts it after `site`.
+            // Writing anything, it writes the node kinds `collect` reads:
+            // that one-way flow would order it before `collect`, and so
+            // before `site`, whose export it reads. `after` keeps it after
+            // `site`. It reads `nav_children` to keep a page's own value.
             Hook::document("apply", Stage::Resolve)
                 .reads_custom(&directives)
                 .reads_custom(&["role"])
                 .reads_nodes([Kind::CodeBlock])
                 .reads_nodes(TREE_KINDS)
+                .reads_metadata(&["nav_children"])
                 .reads_export(&SITE)
                 .reads_documents()
                 .writes_any()

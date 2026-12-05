@@ -1430,7 +1430,11 @@ fn declares_hooks() {
                     &own_nodes,
                     &[json!({"node": "code_block"})],
                     &tree,
-                    &[json!({"export": "sphinx-addons-site"}), json!({"documents": {}})],
+                    &[
+                        json!({"metadata": "nav_children"}),
+                        json!({"export": "sphinx-addons-site"}),
+                        json!({"documents": {}}),
+                    ],
                 ]),
                 "writes": [{"any": {}}],
                 "after": ["sphinx-addons/site"]
