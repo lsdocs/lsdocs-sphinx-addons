@@ -398,7 +398,7 @@ name = "lsdocs-parser-myst"
 version = "0.1.0"
 source = "git+https://github.com/lsdocs/lsdocs-markdown?branch=main#a71d7e949a2a2489f20f03e718e538b24318d886"
 dependencies = [
- "lsdocs-plugin-sdk",
+ "lsdocs-plugin-sdk 0.1.0 (git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=main)",
  "markdown-it-rs",
  "serde-saphyr",
  "serde_json",
@@ -410,7 +410,7 @@ name = "lsdocs-parser-rst"
 version = "0.1.0"
 source = "git+https://github.com/lsdocs/lsdocs-rst?branch=main#4265afb335bbe892a89967fb89bb44880966f059"
 dependencies = [
- "lsdocs-plugin-sdk",
+ "lsdocs-plugin-sdk 0.1.0 (git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=main)",
  "lsdocs-rst",
  "serde_json",
 ]
@@ -418,14 +418,39 @@ dependencies = [
 [[package]]
 name = "lsdocs-plugin-sdk"
 version = "0.1.0"
-source = "git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=main#037e4b09590c58db946b2a78840a76588d7aedb0"
+source = "git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=feat%2Fhook-api#45e480a032a3b9553db42e67d10e16b73bfeb544"
 dependencies = [
- "lsdocs-protocol",
- "lsdocs-rpc",
+ "lsdocs-protocol 0.1.0 (git+https://github.com/lsdocs/lsdocs-protocol?branch=feat%2Fhook-graph)",
+ "lsdocs-rpc 0.1.0 (git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=feat%2Fhook-api)",
  "serde",
  "serde_json",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "lsdocs-plugin-sdk"
+version = "0.1.0"
+source = "git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=main#037e4b09590c58db946b2a78840a76588d7aedb0"
+dependencies = [
+ "lsdocs-protocol 0.1.0 (git+https://github.com/lsdocs/lsdocs-protocol?branch=main)",
+ "lsdocs-rpc 0.1.0 (git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=main)",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+]
+
+[[package]]
+name = "lsdocs-protocol"
+version = "0.1.0"
+source = "git+https://github.com/lsdocs/lsdocs-protocol?branch=feat%2Fhook-graph#dd54d95b321780a750dc96d2ba84ab79204a2964"
+dependencies = [
+ "lsdocs-doctree",
+ "rmp-serde",
+ "serde",
+ "serde_bytes",
+ "serde_json",
 ]
 
 [[package]]
@@ -443,12 +468,31 @@ dependencies = [
 [[package]]
 name = "lsdocs-rpc"
 version = "0.1.0"
+source = "git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=feat%2Fhook-api#45e480a032a3b9553db42e67d10e16b73bfeb544"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "libc",
+ "lsdocs-protocol 0.1.0 (git+https://github.com/lsdocs/lsdocs-protocol?branch=feat%2Fhook-graph)",
+ "rmp",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "lsdocs-rpc"
+version = "0.1.0"
 source = "git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=main#037e4b09590c58db946b2a78840a76588d7aedb0"
 dependencies = [
  "bytes",
  "futures-util",
  "libc",
- "lsdocs-protocol",
+ "lsdocs-protocol 0.1.0 (git+https://github.com/lsdocs/lsdocs-protocol?branch=main)",
  "rmp",
  "rmp-serde",
  "serde",
@@ -474,7 +518,8 @@ version = "0.1.0"
 dependencies = [
  "lsdocs-parser-markdown",
  "lsdocs-parser-rst",
- "lsdocs-plugin-sdk",
+ "lsdocs-plugin-sdk 0.1.0 (git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=feat%2Fhook-api)",
+ "lsdocs-plugin-sdk 0.1.0 (git+https://github.com/lsdocs/lsdocs-plugin-sdk?branch=main)",
  "lsdocs-rst",
  "serde",
  "serde_json",
