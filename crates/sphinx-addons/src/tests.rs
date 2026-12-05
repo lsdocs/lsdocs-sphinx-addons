@@ -2,7 +2,7 @@
 
 use lsdocs_plugin_sdk::doctree::{Document, Node, plain_text};
 use lsdocs_plugin_sdk::protocol::{Diagnostic, InitializeParams, ProjectInfo};
-use lsdocs_plugin_sdk::testing::{context_with_parsers, run_transform_in};
+use lsdocs_plugin_sdk::testing::{context_with_parsers, run_hooks_in};
 use serde_json::{Value, json};
 
 use super::{Options, plugin, syntax};
@@ -65,7 +65,7 @@ async fn build_site(
         bridged(lsdocs_parser_markdown::myst::plugin(), &init),
     ];
     let ctx = context_with_parsers(&plugin(), &init, parsers);
-    run_transform_in(&plugin(), &ctx, documents).await.unwrap()
+    run_hooks_in(&plugin(), &ctx, documents).await.unwrap()
 }
 
 /// `value` in the protocol types of another SDK build, through its wire
@@ -1327,4 +1327,245 @@ async fn glossary_term_is_an_object_target() {
 fn extlinks_setting_is_unknown() {
     let err = Options::read(&json!({"extlinks": {}})).unwrap_err();
     assert!(err.message().contains("extlinks"), "{err}");
+}
+
+/// The directives the plugin defines, in order: their nodes are what
+/// `collect` and `apply` read.
+const DIRECTIVE_NAMES: &[&str] = &[
+    "code-block",
+    "sourcecode",
+    "literalinclude",
+    "highlight",
+    "versionadded",
+    "versionchanged",
+    "deprecated",
+    "versionremoved",
+    "seealso",
+    "todo",
+    "todolist",
+    "only",
+    "centered",
+    "hlist",
+    "glossary",
+    "toctree",
+    "index",
+    "math",
+    "sectionauthor",
+    "codeauthor",
+    "acks",
+    "rubric",
+    "tabularcolumns",
+    "program",
+    "option",
+    "cmdoption",
+    "envvar",
+    "describe",
+    "object",
+    "confval",
+    "productionlist",
+    "std:glossary",
+    "std:program",
+    "std:option",
+    "std:cmdoption",
+    "std:envvar",
+    "std:confval",
+    "std:productionlist",
+];
+
+/// The declarations, as written down in the PR description.
+#[test]
+fn declares_hooks() {
+    let setup = lsdocs_plugin_sdk::testing::setup(&plugin(), InitializeParams::default());
+    let capabilities = plugin().capabilities_for(&setup);
+    let own_nodes: Vec<Value> = DIRECTIVE_NAMES
+        .iter()
+        .map(|name| json!({"node": format!("custom:{name}")}))
+        .chain([json!({"node": "custom:role"})])
+        .collect();
+    let tree = [
+        json!({"node": "section"}),
+        json!({"node": "heading"}),
+        json!({"node": "figure"}),
+        json!({"node": "anchor"}),
+        json!({"node": "object_target"}),
+    ];
+    let reads = |items: &[&[Value]]| Value::Array(items.concat());
+    assert_eq!(
+        serde_json::to_value(&capabilities.hooks).unwrap(),
+        json!([
+            {
+                "id": "collect",
+                "scope": "document",
+                "stage": "resolve",
+                "reads": reads(&[
+                    &own_nodes,
+                    &tree,
+                    &[json!({"metadata": "title"}), json!({"documents": {}})],
+                ]),
+                "writes": [{"export": "sphinx-addons-pages"}]
+            },
+            {
+                "id": "titles",
+                "scope": "document",
+                "stage": "resolve",
+                "reads": [{"metadata": "title"}, {"documents": {}}],
+                "writes": [{"export": "sphinx-addons-titles"}]
+            },
+            {
+                "id": "site",
+                "scope": "project",
+                "stage": "resolve",
+                "reads": [
+                    {"export": "sphinx-addons-pages"},
+                    {"export": "sphinx-addons-titles"}
+                ],
+                "writes": [{"export": "sphinx-addons-site"}, {"documents": {}}],
+                "after": ["sphinx-addons/collect", "sphinx-addons/titles"]
+            },
+            {
+                "id": "apply",
+                "scope": "document",
+                "stage": "resolve",
+                "reads": reads(&[
+                    &own_nodes,
+                    &[json!({"node": "code_block"})],
+                    &tree,
+                    &[json!({"export": "sphinx-addons-site"}), json!({"documents": {}})],
+                ]),
+                "writes": [{"any": {}}],
+                "after": ["sphinx-addons/site"]
+            }
+        ])
+    );
+    let defines = serde_json::to_value(&capabilities.defines).unwrap();
+    assert_eq!(
+        defines["nodes"],
+        json!([
+            {"name": "custom:abbr"},
+            {"name": "custom:accelerator"},
+            {"name": "custom:desc"},
+            {"name": "custom:file"},
+            {"name": "custom:guilabel"},
+            {"name": "custom:kbd"},
+            {"name": "custom:menuselection"},
+            {"name": "custom:productions"},
+            {"name": "custom:samp"}
+        ])
+    );
+    // The directives and roles are the syntax the legacy declaration gave
+    // (`syntax()`), none an override.
+    let names = |items: &Value| -> Vec<String> {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&defines["directives"]), DIRECTIVE_NAMES);
+    assert_eq!(
+        names(&defines["roles"]),
+        [
+            "ref",
+            "doc",
+            "numref",
+            "term",
+            "eq",
+            "any",
+            "download",
+            "abbr",
+            "command",
+            "dfn",
+            "file",
+            "guilabel",
+            "kbd",
+            "mailheader",
+            "makevar",
+            "manpage",
+            "menuselection",
+            "mimetype",
+            "newsgroup",
+            "program",
+            "regexp",
+            "samp",
+            "index",
+            "option",
+            "envvar",
+            "confval",
+            "token",
+            "keyword",
+            "std:option",
+            "std:confval",
+            "std:envvar",
+            "std:token",
+            "std:term",
+            "std:ref",
+            "std:numref",
+            "std:keyword",
+            "std:doc",
+        ]
+    );
+    let syntax = serde_json::to_value(syntax()).unwrap();
+    assert_eq!(defines["directives"], syntax["directives"]);
+    assert_eq!(defines["roles"], syntax["roles"]);
+}
+
+/// A page with none of the nodes `collect` reads is not sent to it, and
+/// still is one of the site's documents (`titles` records it), for `doc`
+/// and `toctree`.
+#[tokio::test]
+async fn pages_collect_is_not_sent_still_count() {
+    let plugin = plugin();
+    let collect = plugin
+        .hook_decls(&Default::default())
+        .into_iter()
+        .find(|d| d.id == "collect")
+        .unwrap();
+    let kinds = collect.node_filter();
+    let out = build(
+        &[
+            (
+                "index.rst",
+                "Home\n====\n\n.. toctree::\n\n   plain\n   bare\n\n:doc:`plain` and :doc:`bare`.\n",
+            ),
+            ("plain.md", "---\ntitle: Plain page\n---\n\nJust text.\n"),
+            ("bare.md", "Just text.\n"),
+        ],
+        Value::Null,
+    )
+    .await;
+    for (doc, _) in &out[1..] {
+        assert!(
+            !doc.descendants().any(|n| kinds.contains(&&*n.kind())),
+            "{} is sent to collect",
+            doc.source
+        );
+    }
+    let (index, diagnostics) = &out[0];
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let index = tree(index);
+    assert_eq!(
+        urls(&index),
+        ["plain.md", "bare.md", "plain.md", "bare.md"],
+        "{index:#}"
+    );
+    assert_eq!(
+        out[0].0.metadata["nav_children"],
+        json!(["/plain.md", "/bare.md"])
+    );
+}
+
+/// `highlight_language` reaches a page whose only node of interest is a
+/// code block: `apply` reads code blocks.
+#[tokio::test]
+async fn highlight_language_reaches_pages_with_only_code() {
+    let out = build(
+        &[("a.md", "```\nfn main() {}\n```\n")],
+        json!({"highlight_language": "rust"}),
+    )
+    .await;
+    assert_eq!(
+        tree(&out[0].0),
+        json!([{"type": "code_block", "language": "rust", "value": "fn main() {}\n"}])
+    );
 }

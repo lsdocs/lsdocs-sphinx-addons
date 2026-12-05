@@ -39,6 +39,18 @@ Its settings and behavior are described in the lsdocs documentation
   as text. What it parses has the directive's span, not its own.
 - A glossary term's classifier (`term : key`) is not used as its index
   key (Sphinx groups the entry under it): the index has no keys.
+- Hook declarations: `apply` writes anything (`any`), since the
+  glossary's terms and definitions, `confval`'s `:type:` and
+  `:default:` (parsed by the document's parser) and `todolist`'s copies
+  of the todos can hold any node kind; it is ordered against every hook
+  of its stage. `collect` copies a todo's content whole into its export
+  (for `todolist`) but declares only `custom:todo`: a hook unrelated to
+  it that rewrites nodes inside a todo (extras' buttons, say) may run
+  before or after it, so a `todolist` may copy that content either way.
+  Heading text (for titles and section trees) is declared as `heading`.
+- The exports `sphinx-addons-pages`, `sphinx-addons-titles` and
+  `sphinx-addons-site` are named for the project, so two configured
+  instances of the plugin clash at startup.
 
 ## TODO
 
