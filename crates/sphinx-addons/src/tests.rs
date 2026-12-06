@@ -32,7 +32,7 @@ async fn build_site(
 ) -> Vec<(Document, Vec<Diagnostic>)> {
     // Settings are checked here, as the host does before the build.
     Options::read(&options).unwrap();
-    let syntax = wire(&syntax());
+    let syntax = syntax();
     let mut documents = Vec::new();
     let mut names: Vec<String> = assets.iter().map(|a| (*a).to_owned()).collect();
     for (source, text) in files {
@@ -61,62 +61,11 @@ async fn build_site(
     );
     // `host/parse` goes to the parsers, as in a site.
     let parsers = vec![
-        bridged(lsdocs_parser_rst::plugin(), &init),
-        bridged(lsdocs_parser_markdown::myst::plugin(), &init),
+        lsdocs_parser_rst::plugin(),
+        lsdocs_parser_markdown::myst::plugin(),
     ];
     let ctx = context_with_parsers(&plugin(), &init, parsers);
     run_hooks_in(&plugin(), &ctx, documents).await.unwrap()
-}
-
-/// `value` in the protocol types of another SDK build, through its wire
-/// form. The test parsers build against the SDK's `main` branch, whose
-/// protocol crate is not the one the plugin builds against while it
-/// tracks the hook API branch; the wire form is the same. Drop this (and
-/// `bridged`) once the plugin is back on `main`.
-fn wire<T: serde::Serialize, U: serde::de::DeserializeOwned>(value: &T) -> U {
-    serde_json::from_value(serde_json::to_value(value).unwrap()).unwrap()
-}
-
-/// A parser plugin built against the SDK's `main` branch, served as a
-/// parser of this SDK: `parse` requests go to it through their wire form,
-/// with the setup `init` (as `context_with_parsers` gives its parsers).
-struct Bridge {
-    plugin: lsdocs_plugin_sdk_main::Plugin,
-    setup: lsdocs_plugin_sdk_main::Setup,
-}
-
-impl lsdocs_plugin_sdk::Parser for Bridge {
-    fn extensions(&self) -> Vec<String> {
-        self.plugin
-            .capabilities()
-            .parse
-            .map(|parse| parse.extensions)
-            .unwrap_or_default()
-    }
-
-    async fn parse(
-        &self,
-        params: lsdocs_plugin_sdk::protocol::ParseParams,
-        _ctx: &lsdocs_plugin_sdk::Context,
-    ) -> lsdocs_plugin_sdk::PluginResult<lsdocs_plugin_sdk::protocol::ParseResult> {
-        let ctx = lsdocs_plugin_sdk_main::testing::context(&self.setup);
-        let result = self
-            .plugin
-            .parse(wire(&params), &ctx)
-            .await
-            .map_err(|e| lsdocs_plugin_sdk::PluginError::new(e.to_string()))?;
-        Ok(wire(&result))
-    }
-}
-
-fn bridged(
-    plugin: lsdocs_plugin_sdk_main::Plugin,
-    init: &lsdocs_plugin_sdk::Setup,
-) -> lsdocs_plugin_sdk::Plugin {
-    let name = plugin.info().name;
-    let setup =
-        lsdocs_plugin_sdk_main::Setup::with_settings(wire(&init.params), init.settings.clone());
-    lsdocs_plugin_sdk::Plugin::new(name, "0").parser(Bridge { plugin, setup })
 }
 
 /// `value` without spans, for comparing trees from different sources.
