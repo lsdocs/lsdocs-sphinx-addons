@@ -87,6 +87,7 @@ pub(crate) async fn parse_pieces(document: &mut Document, ctx: &Context) {
     if wanted.iter().all(Vec::is_empty) {
         return;
     }
+    let syntax = crate::syntax();
     let mut parsed: BTreeMap<String, Option<Vec<Node>>> = BTreeMap::new();
     for (markup, text) in wanted.iter().flatten() {
         let key = piece_key(*markup, text);
@@ -103,6 +104,11 @@ pub(crate) async fn parse_pieces(document: &mut Document, ctx: &Context) {
             },
             Err(_) => None,
         };
+        // The pieces' directives and roles are the plugin's too.
+        let nodes = nodes.map(|mut nodes| {
+            crate::adopt(&mut nodes, &syntax);
+            nodes
+        });
         parsed.insert(key, nodes);
     }
     let mut wanted = wanted.into_iter();

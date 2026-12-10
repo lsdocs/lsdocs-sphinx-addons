@@ -39,12 +39,13 @@ Its settings and behavior are described in the lsdocs documentation
   as text. What it parses has the directive's span, not its own.
 - A glossary term's classifier (`term : key`) is not used as its index
   key (Sphinx groups the entry under it): the index has no keys.
-- Hook declarations: `apply` writes anything (`any`), since the
+- Hook declarations: `apply` writes every node kind (`{"node": "*"}`,
+  and the metadata key `nav_children`), since the
   glossary's terms and definitions, `confval`'s `:type:` and
   `:default:` (parsed by the document's parser) and `todolist`'s copies
   of the todos can hold any node kind; it is ordered against every hook
-  of its stage. `collect` copies a todo's content whole into its export
-  (for `todolist`) but declares only `custom:todo`: a hook unrelated to
+  of its stage. `collect` copies a todo's content whole into its
+  collection (for `todolist`) but declares only the `todo` directive: a hook unrelated to
   it that rewrites nodes inside a todo (extras' buttons, say) may run
   before or after it, so a `todolist` may copy that content either way.
   Heading text (for titles and section trees) is declared as `heading`.
@@ -53,9 +54,16 @@ Its settings and behavior are described in the lsdocs documentation
   after this plugin is ordered before them, and so ahead of the index
   page (its pages come before `genindex.md` and are collected), where
   the legacy order put the index page first.
-- The exports `sphinx-addons-pages`, `sphinx-addons-titles` and
-  `sphinx-addons-site` are named for the project, so two configured
-  instances of the plugin clash at startup.
+- The collections `sphinx-addons-pages`, `sphinx-addons-titles` and
+  `sphinx-addons-site` are global to the project, so two configured
+  instances of the plugin both write them.
+- Cross-references are resolved by `transform-links` (against the
+  `link-targets` collection, which this plugin writes for documents,
+  labels and the standard domain's objects): without it in the config,
+  they stay pending references and the host reports them. `std:label`
+  entries are named by anchor id; labels written with other case or
+  spaces are found through the parsers' label object targets, which
+  `transform-links` writes.
 
 ## TODO
 

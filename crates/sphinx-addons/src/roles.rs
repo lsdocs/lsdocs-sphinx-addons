@@ -13,7 +13,7 @@ use lsdocs_plugin_sdk::relative_path;
 use serde_json::{Value, json};
 
 use crate::directives::{Notes, glob};
-use crate::{Options, warning};
+use crate::{LinkTargetEntry, Options, warning};
 
 /// The roles handled here.
 pub(crate) const NAMES: &[&str] = &[
@@ -64,19 +64,23 @@ pub(crate) fn split_title(text: &str) -> (Option<String>, String) {
     (None, text.to_owned())
 }
 
+/// A document's name, as `doc` references and `std:doc` link targets
+/// name it: its source path without the extension.
+pub(crate) fn document_name(source: &str) -> String {
+    match source.rsplit_once('.') {
+        Some((name, _)) if !name.is_empty() && !name.ends_with('/') => name,
+        _ => source,
+    }
+    .to_owned()
+}
+
 /// The site's documents, from their source paths (the files parsers
 /// took, whatever their extension): their names (paths without the
 /// extension) and source paths.
 fn documents<'s>(sources: impl IntoIterator<Item = &'s str>) -> Vec<(String, String)> {
     sources
         .into_iter()
-        .map(|source| {
-            let name = match source.rsplit_once('.') {
-                Some((name, _)) if !name.is_empty() && !name.ends_with('/') => name,
-                _ => source,
-            };
-            (name.to_owned(), source.to_owned())
-        })
+        .map(|source| (document_name(source), source.to_owned()))
         .collect()
 }
 
@@ -195,6 +199,75 @@ fn sections(nodes: &[Node]) -> Vec<Value> {
             _ => None,
         })
         .collect()
+}
+
+/// The `link-targets` entries of one (expanded) document: a `std:label`
+/// per anchor (titled by its section's heading or figure's caption), and
+/// the standard domain's objects its roles name, by the names
+/// [`Site::role`] gives its `pending_reference` nodes: terms (lower
+/// case), equations (titled with their number), options, environment
+/// variables, configuration values and grammar tokens.
+pub(crate) fn link_targets(document: &Document, notes: &Notes) -> Vec<LinkTargetEntry> {
+    let source = document.source.as_str();
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for node in document.descendants() {
+        let (id, title) = match node {
+            Node::Section(s) => match (&s.id, s.children.first()) {
+                (Some(id), Some(Node::Heading(h))) => (id, plain_text(&h.children)),
+                (Some(id), _) => (id, String::new()),
+                _ => continue,
+            },
+            Node::Heading(h) => match &h.id {
+                Some(id) => (id, plain_text(&h.children)),
+                None => continue,
+            },
+            Node::Figure(f) => match &f.id {
+                Some(id) => (id, caption(f)),
+                None => continue,
+            },
+            Node::Anchor(a) => (&a.id, String::new()),
+            Node::ObjectTarget(o) => (&o.id, o.display.clone().unwrap_or_default()),
+            _ => continue,
+        };
+        if seen.insert(id.clone()) {
+            out.push(LinkTargetEntry::new(
+                "label",
+                id,
+                source,
+                Some(id),
+                Some(&title),
+            ));
+        }
+    }
+    let objects = [
+        ("term", &notes.terms),
+        ("cmdoption", &notes.options),
+        ("envvar", &notes.envvars),
+        ("confval", &notes.confvals),
+        ("token", &notes.tokens),
+    ];
+    for (kind, map) in objects {
+        for (name, id) in map {
+            out.push(LinkTargetEntry::new(
+                kind,
+                name.trim_start(),
+                source,
+                Some(id),
+                None,
+            ));
+        }
+    }
+    for (label, number) in &notes.equations {
+        out.push(LinkTargetEntry::new(
+            "eq",
+            label,
+            source,
+            Some(&format!("equation-{label}")),
+            Some(&format!("({number})")),
+        ));
+    }
+    out
 }
 
 /// The collect pass's data for one (expanded) document.
@@ -432,7 +505,7 @@ impl<'a> Site<'a> {
             target: Some(LinkTarget {
                 document: Some(to.to_owned()),
                 anchor: anchor.map(str::to_owned),
-                label: None,
+                ..LinkTarget::default()
             }),
             children,
         })
@@ -460,12 +533,30 @@ impl<'a> Site<'a> {
             "ref" => vec![self.reference(&target, title.as_deref(), span)],
             "doc" if target == "genindex" && self.has_index => {
                 let children = plain(title.as_deref().unwrap_or("Index"));
-                vec![self.link_to(source, GENINDEX, None, children, span)]
+                vec![pending(
+                    "doc",
+                    "genindex",
+                    title.is_some(),
+                    Vec::new(),
+                    children,
+                    span,
+                )]
             }
+            // A document of the site: named by its path from the source
+            // directory, which its `std:doc` link target has; untitled,
+            // it shows the document's title.
             "doc" => match find_document(&self.docs, source, &target) {
                 Some(doc) => {
+                    let explicit = title.is_some();
                     let children = title.map(|t| plain(&t)).unwrap_or_default();
-                    vec![self.link_to(source, &doc, None, children, span)]
+                    vec![pending(
+                        "doc",
+                        &document_name(&doc),
+                        explicit,
+                        Vec::new(),
+                        children,
+                        span,
+                    )]
                 }
                 None => vec![pending(
                     "doc",
@@ -476,16 +567,21 @@ impl<'a> Site<'a> {
                     span,
                 )],
             },
-            "numref" => self.numref(&target, title.as_deref(), source, span, out),
+            "numref" => self.numref(&target, title.as_deref(), span, out),
             "option" | "envvar" | "confval" | "token" | "keyword" => {
-                self.std_object(c, name, title.as_deref(), &target, source)
+                self.std_object(c, name, title.as_deref(), &target)
             }
             "term" => {
                 let key = target.to_lowercase();
                 match self.find("terms", &key) {
-                    Some((doc, anchor)) => {
-                        vec![self.link_to(source, doc, anchor.as_str(), plain(&shown), span)]
-                    }
+                    Some(_) => vec![pending(
+                        "term",
+                        &key,
+                        title.is_some(),
+                        Vec::new(),
+                        plain(&shown),
+                        span,
+                    )],
                     None => vec![pending(
                         "term",
                         &target,
@@ -497,10 +593,16 @@ impl<'a> Site<'a> {
                 }
             }
             "eq" => match self.find("equations", &target) {
-                Some((doc, number)) => {
-                    let anchor = format!("equation-{target}");
+                Some((_, number)) => {
                     let label = format!("({number})");
-                    vec![self.link_to(source, doc, Some(&anchor), plain(&label), span)]
+                    vec![pending(
+                        "eq",
+                        &target,
+                        false,
+                        Vec::new(),
+                        plain(&label),
+                        span,
+                    )]
                 }
                 None => {
                     out.push(warning(span, format!("equation not found: {target:?}")));
@@ -511,11 +613,22 @@ impl<'a> Site<'a> {
                 let label = self.label(&target);
                 if self.anchor_document(&label).is_some() {
                     vec![self.reference(&target, title.as_deref(), span)]
-                } else if let Some((doc, anchor)) = self.find("terms", &target.to_lowercase()) {
-                    vec![self.link_to(source, doc, anchor.as_str(), plain(&shown), span)]
+                } else if self.find("terms", &target.to_lowercase()).is_some() {
+                    let key = target.to_lowercase();
+                    let explicit = title.is_some();
+                    vec![pending(
+                        "term",
+                        &key,
+                        explicit,
+                        Vec::new(),
+                        plain(&shown),
+                        span,
+                    )]
                 } else if let Some(doc) = find_document(&self.docs, source, &target) {
+                    let explicit = title.is_some();
                     let children = title.map(|t| plain(&t)).unwrap_or_default();
-                    vec![self.link_to(source, &doc, None, children, span)]
+                    let name = document_name(&doc);
+                    vec![pending("doc", &name, explicit, Vec::new(), children, span)]
                 } else {
                     vec![pending(
                         "any",
@@ -653,16 +766,8 @@ impl<'a> Site<'a> {
     /// its text if none is given.
     fn reference(&self, target: &str, title: Option<&str>, span: Option<Span>) -> Node {
         if target == "genindex" && self.has_index && self.anchor_document(target).is_none() {
-            return Node::Link(Link {
-                span,
-                url: format!("/{GENINDEX}"),
-                title: None,
-                target: Some(LinkTarget {
-                    document: Some(GENINDEX.to_owned()),
-                    ..LinkTarget::default()
-                }),
-                children: vec![text(title.unwrap_or("Index"))],
-            });
+            let children = vec![text(title.unwrap_or("Index"))];
+            return pending("ref", target, title.is_some(), Vec::new(), children, span);
         }
         // A numbered figure, table or code block shows its caption.
         let children = match title {
@@ -683,7 +788,6 @@ impl<'a> Site<'a> {
         &self,
         target: &str,
         title: Option<&str>,
-        source: &str,
         span: Option<Span>,
         out: &mut Vec<Diagnostic>,
     ) -> Vec<Node> {
@@ -693,7 +797,7 @@ impl<'a> Site<'a> {
             return shown;
         }
         let label = self.label(target);
-        let Some((doc, info)) = self.find("numbers", &label) else {
+        let Some((_, info)) = self.find("numbers", &label) else {
             // A numbered section.
             if let Some(doc) = self.anchor_document(&label)
                 && let Some(number) = self.section_number(doc, &label)
@@ -709,7 +813,14 @@ impl<'a> Site<'a> {
                     .replace("%s", &number)
                     .replace("{number}", &number)
                     .replace("{name}", name.as_deref().unwrap_or_default());
-                return vec![self.link_to(source, doc, Some(&label), vec![text(label_text)], span)];
+                return vec![pending(
+                    "numref",
+                    &label,
+                    title.is_some(),
+                    Vec::new(),
+                    vec![text(label_text)],
+                    span,
+                )];
             }
             return vec![pending(
                 "numref",
@@ -732,20 +843,20 @@ impl<'a> Site<'a> {
             .replace("%s", &number)
             .replace("{number}", &number)
             .replace("{name}", caption);
-        vec![self.link_to(source, doc, Some(&label), vec![text(label_text)], span)]
+        vec![pending(
+            "numref",
+            &label,
+            title.is_some(),
+            Vec::new(),
+            vec![text(label_text)],
+            span,
+        )]
     }
 
     /// A reference of the standard domain (`option`, `envvar`, `confval`,
     /// `token`, `keyword`): a link around the code it shows, or, if
     /// nothing here has the name, a pending reference showing the code.
-    fn std_object(
-        &self,
-        c: &Custom,
-        name: &str,
-        title: Option<&str>,
-        target: &str,
-        source: &str,
-    ) -> Vec<Node> {
+    fn std_object(&self, c: &Custom, name: &str, title: Option<&str>, target: &str) -> Vec<Node> {
         let span = c.span;
         let (target, shown) = if name == "token" {
             // `~group:name` shows `name`.
@@ -760,20 +871,20 @@ impl<'a> Site<'a> {
         } else {
             (target.to_owned(), title.unwrap_or(target).to_owned())
         };
-        let found: Option<(&str, String)> = match name {
+        // The name of the link target found here, if any.
+        let found: Option<String> = match name {
             "option" => {
                 let program = c.attrs.get("program").and_then(Value::as_str);
                 self.find_option(program, &target)
-                    .and_then(|(doc, id)| Some((doc, id.as_str()?.to_owned())))
+                    .map(|key| key.trim_start().to_owned())
             }
             "keyword" => {
                 let label = self.label(&target);
-                self.anchor_document(&label).map(|doc| (doc, label))
+                self.anchor_document(&label).map(|_| label)
             }
             _ => {
                 let field = format!("{name}s");
-                self.find(&field, &target)
-                    .and_then(|(doc, id)| Some((doc, id.as_str()?.to_owned())))
+                self.find(&field, &target).map(|_| target.clone())
             }
         };
         let uncoded = c
@@ -787,7 +898,7 @@ impl<'a> Site<'a> {
             vec![Node::InlineCode(InlineCode { span, value: shown })]
         };
         match found {
-            Some((doc, id)) => vec![self.link_to(source, doc, Some(&id), code, span)],
+            Some(key) => vec![pending(name, &key, title.is_some(), Vec::new(), code, span)],
             None => {
                 // An option is looked up in its program.
                 let scope = c
@@ -805,12 +916,11 @@ impl<'a> Site<'a> {
     /// The option `target` (`-o`, `--output=FILE`, `prog sub -o`) of
     /// `program`, found as Sphinx finds it: as written, then without its
     /// value, then with its first words taken for the (sub)program.
-    fn find_option(&self, program: Option<&str>, target: &str) -> Option<(&'a str, &'a Value)> {
+    /// Returns its key (`std_domain::option_key`).
+    fn find_option(&self, program: Option<&str>, target: &str) -> Option<String> {
         let find = |program: Option<&str>, option: &str| {
-            self.find(
-                "options",
-                &crate::directives::std_domain::option_key(program, option),
-            )
+            let key = crate::directives::std_domain::option_key(program, option);
+            self.find("options", &key).map(|_| key)
         };
         let target = target.trim();
         if let Some(found) = find(program, target) {
@@ -1319,7 +1429,7 @@ pub(crate) fn genindex(collected: &Value) -> Option<Document> {
                 target: Some(LinkTarget {
                     document: Some(doc.clone()),
                     anchor: Some(anchor.clone()),
-                    label: None,
+                    ..LinkTarget::default()
                 }),
                 children: vec![label],
             })
