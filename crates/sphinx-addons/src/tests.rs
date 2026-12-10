@@ -1,11 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use lsdocs_plugin_sdk::doctree::{Document, Node, plain_text};
+use lsdocs_plugin_sdk::doctree::{Document, Link, Node, plain_text};
 use lsdocs_plugin_sdk::protocol::{Diagnostic, InitializeParams, ProjectInfo};
-use lsdocs_plugin_sdk::testing::{context_with_parsers, run_hooks_in};
+use lsdocs_plugin_sdk::relative_path;
+use lsdocs_plugin_sdk::testing::{context_with_parsers, run};
 use serde_json::{Value, json};
 
-use super::{Options, plugin, syntax};
+use super::{LinkTargetEntry, Options, plugin, syntax};
 
 /// Parses `files` (by extension, with the plugin's syntax) and runs the
 /// plugin over them.
@@ -30,6 +31,22 @@ async fn build_site(
     options: Value,
     source_dir: Option<&str>,
 ) -> Vec<(Document, Vec<Diagnostic>)> {
+    let (mut documents, targets) = unresolved(files, assets, options, source_dir).await;
+    for (doc, _) in &mut documents {
+        let source = doc.source.clone();
+        resolve(&mut doc.children, &targets, &source);
+    }
+    documents
+}
+
+/// Like `build_site`, without resolving references: the documents and
+/// the `link-targets` entries the plugin wrote.
+async fn unresolved(
+    files: &[(&str, &str)],
+    assets: &[&str],
+    options: Value,
+    source_dir: Option<&str>,
+) -> (Vec<(Document, Vec<Diagnostic>)>, Vec<LinkTargetEntry>) {
     // Settings are checked here, as the host does before the build.
     Options::read(&options).unwrap();
     let syntax = syntax();
@@ -65,7 +82,81 @@ async fn build_site(
         lsdocs_parser_markdown::myst::plugin(),
     ];
     let ctx = context_with_parsers(&plugin(), &init, parsers);
-    run_hooks_in(&plugin(), &ctx, documents).await.unwrap()
+    let run = run(&plugin(), &ctx, documents).await.unwrap();
+    let targets: Vec<LinkTargetEntry> = run
+        .entries("link-targets")
+        .into_iter()
+        .map(|e| serde_json::from_value(e.value).unwrap())
+        .collect();
+    (run.documents, targets)
+}
+
+/// Resolves `pending_reference` nodes against the plugin's `link-targets`
+/// entries, standing in for `transform-links` (which these tests do not
+/// run): a role takes the kinds `transform-links` gives it (`ref` and
+/// `numref` labels, `keyword` keywords and labels, `option` command line
+/// options, `any` everything, the others their own name), labels and terms
+/// compare lower-cased, and the lowest `priority` wins, then the first
+/// entry. The link's URL is relative to the document, with the anchor.
+fn resolve(nodes: &mut [Node], targets: &[LinkTargetEntry], source: &str) {
+    for node in nodes.iter_mut() {
+        if let Node::PendingReference(r) = node {
+            let kinds: &[&str] = match r.role.as_str() {
+                "ref" | "numref" => &["label"],
+                "keyword" => &["keyword", "label"],
+                "option" => &["cmdoption", "option"],
+                "any" => &[],
+                role => &[role][..],
+            };
+            let key = |kind: &str, name: &str| {
+                if matches!(kind, "label" | "term") {
+                    name.to_lowercase()
+                } else {
+                    name.to_owned()
+                }
+            };
+            let found = targets
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| {
+                    e.domain == r.domain
+                        && (kinds.is_empty() || kinds.contains(&e.kind.as_str()))
+                        && key(&e.kind, &e.name) == key(&e.kind, &r.target)
+                })
+                .min_by_key(|(i, e)| (e.priority.unwrap_or(0), *i))
+                .map(|(_, e)| e);
+            if let Some(entry) = found {
+                let target = entry.target.0.clone();
+                let document = target.document.clone().unwrap_or_default();
+                let mut url = if document == source {
+                    String::new()
+                } else {
+                    relative_path(source, &document)
+                };
+                if let Some(anchor) = &target.anchor {
+                    url.push('#');
+                    url.push_str(anchor);
+                }
+                let mut children = std::mem::take(&mut r.children);
+                if children.is_empty()
+                    && let Some(title) = &entry.title
+                {
+                    children = title.0.clone();
+                }
+                *node = Node::Link(Link {
+                    span: r.span,
+                    url,
+                    title: None,
+                    target: Some(target),
+                    children,
+                });
+                continue;
+            }
+        }
+        if let Some(children) = node.children_mut() {
+            resolve(children, targets, source);
+        }
+    }
 }
 
 /// `value` without spans, for comparing trees from different sources.
@@ -309,23 +400,11 @@ async fn glossary_terms_and_references() {
             json!(["terms.rst#fig-one", {"document": "terms.rst", "anchor": "fig-one"}, "Fig. 1"]),
             json!(["terms.rst#fig-one", {"document": "terms.rst", "anchor": "fig-one"}, "Figure 1: The caption."]),
             json!(["terms.rst#equation-euler", {"document": "terms.rst", "anchor": "equation-euler"}, "(1)"]),
+            // `ref` shows the caption or title.
+            json!(["terms.rst#fig-one", {"document": "terms.rst", "anchor": "fig-one"}, "The caption."]),
+            json!(["terms.rst#fig-one", {"document": "terms.rst", "anchor": "fig-one"}, "text"]),
             json!(["terms.rst", {"document": "terms.rst"}, ""]),
             json!(["terms.rst#term-Apple", {"document": "terms.rst", "anchor": "term-Apple"}, "apple"]),
-        ]
-    );
-    // `ref` is left for `transform-links`, showing the caption or title.
-    let refs: Vec<_> = doc
-        .descendants()
-        .filter_map(|n| match n {
-            Node::PendingReference(r) => Some((r.target.clone(), plain_text(&r.children))),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        refs,
-        [
-            ("fig-one".to_owned(), "The caption.".to_owned()),
-            ("fig-one".to_owned(), "text".to_owned()),
         ]
     );
     // Misses are left for other resolvers, showing the text; a disabled
@@ -1192,6 +1271,67 @@ async fn ref_is_a_pending_reference() {
     assert_eq!(plain(refs[1]), "there");
 }
 
+/// Cross-reference roles are left for `transform-links`: `pending_reference`
+/// nodes naming the `link-targets` entries the plugin writes.
+#[tokio::test]
+async fn references_name_link_targets() {
+    let (out, targets) = unresolved(
+        &[
+            (
+                "guide/a.md",
+                "# A\n\n{doc}`b` {doc}`Home </index>` {term}`Thing`\n",
+            ),
+            ("guide/b.md", "---\ntitle: Bee\n---\n\n(here)=\n## There\n"),
+            ("index.rst", ".. glossary::\n\n   Thing\n      It.\n"),
+        ],
+        &[],
+        Value::Null,
+        None,
+    )
+    .await;
+    let t = tree(&out[0].0);
+    let refs: Vec<_> = of_type(&t, "pending_reference")
+        .into_iter()
+        .map(|r| {
+            json!([
+                r["domain"],
+                r["role"],
+                r["target"],
+                r.get("explicit"),
+                plain(r)
+            ])
+        })
+        .collect();
+    assert_eq!(
+        refs,
+        [
+            json!(["std", "doc", "guide/b", null, ""]),
+            json!(["std", "doc", "index", true, "Home"]),
+            json!(["std", "term", "thing", null, "Thing"]),
+        ]
+    );
+    let has = |kind: &str, name: &str, document: &str, anchor: Option<&str>| {
+        targets.iter().any(|e| {
+            e.domain == "std"
+                && e.kind == kind
+                && e.name == name
+                && e.target.0.document.as_deref() == Some(document)
+                && e.target.0.anchor.as_deref() == anchor
+        })
+    };
+    assert!(has("doc", "guide/b", "guide/b.md", None), "{targets:#?}");
+    assert!(has("doc", "index", "index.rst", None));
+    assert!(has("term", "thing", "index.rst", Some("term-Thing")));
+    assert!(has("label", "here", "guide/b.md", Some("here")));
+    let bee = targets
+        .iter()
+        .find(|e| e.kind == "doc" && e.name == "guide/b");
+    assert_eq!(
+        bee.and_then(|e| e.title.as_ref()).map(|t| plain_text(&t.0)),
+        Some("Bee".to_owned())
+    );
+}
+
 #[tokio::test]
 async fn unknown_doc_is_a_pending_reference() {
     let out = build(&[("a.md", "{doc}`nope`\n")], Value::Null).await;
@@ -1278,8 +1418,8 @@ fn extlinks_setting_is_unknown() {
     assert!(err.message().contains("extlinks"), "{err}");
 }
 
-/// The directives the plugin defines, in order: their nodes are what
-/// `collect` and `apply` read.
+/// The directives the plugin defines, in order: their nodes (and the
+/// roles') are what `collect` and `apply` read.
 const DIRECTIVE_NAMES: &[&str] = &[
     "code-block",
     "sourcecode",
@@ -1326,10 +1466,10 @@ const DIRECTIVE_NAMES: &[&str] = &[
 fn declares_hooks() {
     let setup = lsdocs_plugin_sdk::testing::setup(&plugin(), InitializeParams::default());
     let capabilities = plugin().capabilities_for(&setup);
-    let own_nodes: Vec<Value> = DIRECTIVE_NAMES
+    let syntax_items: Vec<Value> = DIRECTIVE_NAMES
         .iter()
-        .map(|name| json!({"node": format!("custom:{name}")}))
-        .chain([json!({"node": "custom:role"})])
+        .map(|name| json!({"directive": name}))
+        .chain(ROLE_NAMES.iter().map(|name| json!({"role": name})))
         .collect();
     let tree = [
         json!({"node": "section"}),
@@ -1338,6 +1478,25 @@ fn declares_hooks() {
         json!({"node": "anchor"}),
         json!({"node": "object_target"}),
     ];
+    let collection =
+        |name: &str, shape: Value| json!({"collection": {"name": name, "shape": shape}});
+    let link_targets = collection(
+        "link-targets",
+        json!({"record": {
+            "domain": "string",
+            "kind": "string",
+            "name": "string",
+            "target": "target",
+            "title": {"optional": "inline"},
+            "priority": {"optional": "integer"}
+        }}),
+    );
+    let pages = collection("sphinx-addons-pages", json!("any"));
+    let titles = collection(
+        "sphinx-addons-titles",
+        json!({"record": {"title": {"optional": "string"}}}),
+    );
+    let site = collection("sphinx-addons-site", json!("any"));
     let reads = |items: &[&[Value]]| Value::Array(items.concat());
     assert_eq!(
         serde_json::to_value(&capabilities.hooks).unwrap(),
@@ -1347,28 +1506,25 @@ fn declares_hooks() {
                 "scope": "document",
                 "stage": "resolve",
                 "reads": reads(&[
-                    &own_nodes,
+                    &syntax_items,
                     &tree,
                     &[json!({"metadata": "title"}), json!({"documents": {}})],
                 ]),
-                "writes": [{"export": "sphinx-addons-pages"}]
+                "writes": [pages, link_targets]
             },
             {
                 "id": "titles",
                 "scope": "document",
                 "stage": "resolve",
                 "reads": [{"metadata": "title"}, {"documents": {}}],
-                "writes": [{"export": "sphinx-addons-titles"}]
+                "writes": [titles, link_targets]
             },
             {
                 "id": "site",
                 "scope": "project",
                 "stage": "resolve",
-                "reads": [
-                    {"export": "sphinx-addons-pages"},
-                    {"export": "sphinx-addons-titles"}
-                ],
-                "writes": [{"export": "sphinx-addons-site"}, {"documents": {}}],
+                "reads": [pages, titles],
+                "writes": [site, link_targets, {"documents": {}}],
                 "after": ["sphinx-addons/collect", "sphinx-addons/titles"]
             },
             {
@@ -1376,16 +1532,16 @@ fn declares_hooks() {
                 "scope": "document",
                 "stage": "resolve",
                 "reads": reads(&[
-                    &own_nodes,
+                    &syntax_items,
                     &[json!({"node": "code_block"})],
                     &tree,
                     &[
                         json!({"metadata": "nav_children"}),
-                        json!({"export": "sphinx-addons-site"}),
+                        site.clone(),
                         json!({"documents": {}}),
                     ],
                 ]),
-                "writes": [{"any": {}}],
+                "writes": [{"node": "*"}, {"metadata": "nav_children"}],
                 "after": ["sphinx-addons/site"]
             }
         ])
@@ -1405,8 +1561,8 @@ fn declares_hooks() {
             {"name": "custom:samp"}
         ])
     );
-    // The directives and roles are the syntax the legacy declaration gave
-    // (`syntax()`), none an override.
+    // The directives and roles are `syntax()`; those replacing
+    // reStructuredText's own directives are overrides.
     let names = |items: &Value| -> Vec<String> {
         items
             .as_array()
@@ -1416,52 +1572,73 @@ fn declares_hooks() {
             .collect()
     };
     assert_eq!(names(&defines["directives"]), DIRECTIVE_NAMES);
+    assert_eq!(names(&defines["roles"]), ROLE_NAMES);
+    let overrides = |items: &Value| -> Vec<String> {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["override"] == true)
+            .map(|d| d["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
     assert_eq!(
-        names(&defines["roles"]),
-        [
-            "ref",
-            "doc",
-            "numref",
-            "term",
-            "eq",
-            "any",
-            "download",
-            "abbr",
-            "command",
-            "dfn",
-            "file",
-            "guilabel",
-            "kbd",
-            "mailheader",
-            "makevar",
-            "manpage",
-            "menuselection",
-            "mimetype",
-            "newsgroup",
-            "program",
-            "regexp",
-            "samp",
-            "index",
-            "option",
-            "envvar",
-            "confval",
-            "token",
-            "keyword",
-            "std:option",
-            "std:confval",
-            "std:envvar",
-            "std:token",
-            "std:term",
-            "std:ref",
-            "std:numref",
-            "std:keyword",
-            "std:doc",
-        ]
+        overrides(&defines["directives"]),
+        ["code-block", "sourcecode", "math", "rubric"]
     );
+    assert_eq!(overrides(&defines["roles"]), Vec::<String>::new());
+    let strip = |items: &Value| -> Value {
+        let mut items = items.clone();
+        for item in items.as_array_mut().unwrap() {
+            item.as_object_mut().unwrap().remove("override");
+        }
+        items
+    };
     let syntax = serde_json::to_value(syntax()).unwrap();
-    assert_eq!(defines["directives"], syntax["directives"]);
-    assert_eq!(defines["roles"], syntax["roles"]);
+    assert_eq!(strip(&defines["directives"]), syntax["directives"]);
+    assert_eq!(strip(&defines["roles"]), syntax["roles"]);
 }
+
+/// The roles the plugin defines, in order.
+const ROLE_NAMES: &[&str] = &[
+    "ref",
+    "doc",
+    "numref",
+    "term",
+    "eq",
+    "any",
+    "download",
+    "abbr",
+    "command",
+    "dfn",
+    "file",
+    "guilabel",
+    "kbd",
+    "mailheader",
+    "makevar",
+    "manpage",
+    "menuselection",
+    "mimetype",
+    "newsgroup",
+    "program",
+    "regexp",
+    "samp",
+    "index",
+    "option",
+    "envvar",
+    "confval",
+    "token",
+    "keyword",
+    "std:option",
+    "std:confval",
+    "std:envvar",
+    "std:token",
+    "std:term",
+    "std:ref",
+    "std:numref",
+    "std:keyword",
+    "std:doc",
+];
 
 /// A page with none of the nodes `collect` reads is not sent to it, and
 /// still is one of the site's documents (`titles` records it), for `doc`
@@ -1489,7 +1666,8 @@ async fn pages_collect_is_not_sent_still_count() {
     .await;
     for (doc, _) in &out[1..] {
         assert!(
-            !doc.descendants().any(|n| kinds.contains(&&*n.kind())),
+            !doc.descendants()
+                .any(|n| kinds.iter().any(|k| *k == n.kind())),
             "{} is sent to collect",
             doc.source
         );

@@ -6,27 +6,37 @@
 //! reStructuredText as Sphinx writes them (`.. versionadded:: 2.0`,
 //! `` :ref:`label` ``), and in Markdown in MyST's syntax
 //! (```` ```{versionadded} 2.0 ````, `` {ref}`label` ``). The parsers turn
-//! them into `custom` nodes; this plugin's hooks turn those into core
-//! nodes (and a few custom ones renderers style), and resolve references
-//! across the site. Its hooks, all in stage `resolve`:
+//! them into `directive` and `role` nodes; this plugin's hooks turn those
+//! into core nodes (and a few custom ones renderers style), and its
+//! cross-reference roles into `pending_reference` nodes, which
+//! `transform-links` resolves against the `link-targets` collection. Its
+//! hooks, all in stage `resolve`:
 //!
 //! - `collect` (document): expands a copy of each document with the
 //!   plugin's nodes and records what other documents need from it
-//!   (anchors, terms, toctrees, index entries, ...) in the export
-//!   `sphinx-addons-pages`;
+//!   (anchors, terms, toctrees, index entries, ...) in the collection
+//!   `sphinx-addons-pages`, and writes its labels (`std:label`, by anchor
+//!   id) and standard objects (`std:term`, `std:eq`, `std:cmdoption`,
+//!   `std:envvar`, `std:confval`, `std:token`) to `link-targets`;
 //! - `titles` (document, every document): records the `title` metadata
 //!   in `sphinx-addons-titles`, so documents `collect` is not sent still
-//!   exist for `doc` and `toctree`;
+//!   exist for `doc` and `toctree`, and writes each document to
+//!   `link-targets` (`std:doc`, named by its path without extension,
+//!   titled by its `title`);
 //! - `site` (project): joins both into `sphinx-addons-site` and generates
-//!   the index page, `genindex.md`;
+//!   the index page, `genindex.md` (and its `std:doc` and `std:label`
+//!   link targets, `genindex`);
 //! - `apply` (document): expands the directives, sets `nav_children` from
-//!   toctrees and resolves roles, toctrees and todo lists with the site.
+//!   toctrees, resolves toctrees and todo lists with the site, and turns
+//!   roles into what they stand for.
 //!
 //! `transform-links`, `transform-toc` and `transform-highlight` see what it
-//! makes (the links of `ref` and `doc`, the code blocks of `code-block`
-//! and `literalinclude`), whatever the config order: `apply` writes what
+//! makes (the pending references of `ref`, `doc` and the other
+//! cross-reference roles, the code blocks of `code-block` and
+//! `literalinclude`), whatever the config order: `apply` writes what
 //! `transform-links` reads in its stage, and the other two run in
-//! `decorate`.
+//! `decorate`. `code-block`, `sourcecode`, `math` and `rubric` override
+//! reStructuredText's own directives.
 //!
 //! Directives:
 //!
@@ -62,15 +72,18 @@
 //!
 //! Roles:
 //!
-//! A reference whose target this project does not have (except `eq` and
-//! `download`) is left as a `std` pending reference showing its text, for
-//! an inventory plugin such as `ext-ref`; the host warns about those left
-//! unresolved.
+//! Cross-references are `std` pending references, for `transform-links`
+//! to resolve. One whose target this project has names its `link-targets`
+//! entry (a document by its path from the source directory, an option by
+//! its program, ...) and shows what the table says; one whose target this
+//! project does not have (except `eq` and `download`) keeps its target as
+//! written and shows its text, for an inventory plugin such as `ext-ref`;
+//! the host warns about those left unresolved.
 //!
 //! | Role | Result |
 //! |---|---|
 //! | `ref` | A `std:ref` pending reference to a label (`` :ref:`text <label>` ``), which `transform-links` makes a link to a label of this project (without text, showing the title of what it points to; a figure's caption, for figures), or an inventory plugin to another project's. |
-//! | `doc` | A link to another document, by its path without extension, relative to this one or (with a leading `/`) to the source directory. |
+//! | `doc` | A link to another document, by its path without extension, relative to this one or (with a leading `/`) to the source directory; untitled, it shows the document's title. |
 //! | `numref` | A link to a numbered figure, table or code block, as "Fig. 2" (`numfig_format`), or with the text given (`%s` or `{number}` for the number, `{name}` for the caption). Needs `numfig`. |
 //! | `term` | A link to a glossary term. |
 //! | `eq` | A link to a numbered equation, as "(2)". |
@@ -123,29 +136,81 @@ mod tests;
 
 use std::collections::BTreeMap;
 
-use lsdocs_plugin_sdk::doctree::{Document, Span};
+use lsdocs_plugin_sdk::doctree::{Custom, Document, LinkTarget, Node, Span, text};
 use lsdocs_plugin_sdk::hooks::{
-    DocumentOutput, Hook, InspectDocument, PerDocument, ProjectOutput, Rewrite, RewriteDocument,
-    RunProject, Whole,
+    Collection, DocumentOutput, Hook, InspectDocument, ProjectOutput, Rewrite, RewriteDocument,
+    RunProject,
 };
 use lsdocs_plugin_sdk::protocol::{
     ArgumentSyntax, ContentSyntax, Defines, Definition, Diagnostic, DirectiveSyntax,
     NodeDefinition, OptionSyntax, RoleSyntax, Severity, Stage, Syntax,
 };
-use lsdocs_plugin_sdk::{Context, Kind, Plugin, PluginError, PluginResult};
+use lsdocs_plugin_sdk::shape::{Inline, Target};
+use lsdocs_plugin_sdk::{Context, Kind, Plugin, PluginError, PluginResult, Shape};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// What `collect` records of each document it is sent (see
-/// [`roles::collect`]).
-const PAGES: PerDocument<Value> = PerDocument::new("sphinx-addons-pages");
+/// [`roles::collect`]), one entry per document (its `source`).
+const PAGES: Collection<Value> = Collection::new("sphinx-addons-pages");
 
-/// Each document's `title` metadata, written by `titles`.
-const TITLES: PerDocument<Title> = PerDocument::new("sphinx-addons-titles");
+/// Each document's `title` metadata, written by `titles`, one entry per
+/// document (its `source`).
+const TITLES: Collection<Title> = Collection::new("sphinx-addons-titles");
 
 /// What `collect` records of every document, by source (a map, as the
-/// legacy collected data was), written by `site`.
-const SITE: Whole<Value> = Whole::new("sphinx-addons-site");
+/// legacy collected data was), written once by `site`.
+const SITE: Collection<Value> = Collection::new("sphinx-addons-site");
+
+/// The `link-targets` collection `transform-links` defines and resolves
+/// `pending_reference` nodes against: this plugin writes the site's
+/// documents (`std:doc`), labels (`std:label`) and the objects of the
+/// standard domain its roles name (`std:term`, `std:cmdoption`, ...).
+pub(crate) const LINK_TARGETS: Collection<LinkTargetEntry> = Collection::new("link-targets");
+
+/// An entry of [`LINK_TARGETS`], with the shape `transform-links` reads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Shape)]
+pub(crate) struct LinkTargetEntry {
+    /// `std`, for everything this plugin writes.
+    pub domain: String,
+    /// `doc`, `label`, `term`, `eq`, `cmdoption`, `envvar`, `confval` or
+    /// `token`.
+    pub kind: String,
+    /// The name its references use.
+    pub name: String,
+    /// The document and anchor.
+    pub target: Target,
+    /// What an untitled reference to it shows.
+    pub title: Option<Inline>,
+    /// Lower wins among matches of one locality (missing is `0`).
+    pub priority: Option<i64>,
+}
+
+impl LinkTargetEntry {
+    /// A `std` entry of `kind` named `name`, at `anchor` of `document`.
+    pub(crate) fn new(
+        kind: &str,
+        name: &str,
+        document: &str,
+        anchor: Option<&str>,
+        title: Option<&str>,
+    ) -> Self {
+        Self {
+            domain: "std".to_owned(),
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+            target: Target(LinkTarget {
+                document: Some(document.to_owned()),
+                anchor: anchor.map(str::to_owned),
+                ..LinkTarget::default()
+            }),
+            title: title
+                .filter(|t| !t.is_empty())
+                .map(|t| Inline(vec![text(t)])),
+            priority: None,
+        }
+    }
+}
 
 /// Core node kinds whose content `collect` and `apply` read besides the
 /// plugin's own nodes: section and figure numbers, titles, and the ids a
@@ -176,75 +241,93 @@ const NODES: &[&str] = &[
 
 /// The plugin, as registered with the host.
 pub fn plugin() -> Plugin {
-    let directives: Vec<String> = syntax().directives.into_iter().map(|d| d.name).collect();
-    let directives: Vec<&str> = directives.iter().map(String::as_str).collect();
     Plugin::new("sphinx-addons", env!("CARGO_PKG_VERSION"))
         .settings(lsdocs_plugin_sdk::config::settings_toml_as::<Options>)
         .defines(|_| defines())
         .hook(
-            // Sent the documents with one of the plugin's nodes (a
-            // directive's or a role) or a node kind it collects; a document
-            // with none of them has nothing to record but its title, which
-            // `titles` records. Reads `documents` so pages other plugins
-            // generate are collected too.
-            Hook::document("collect", Stage::Resolve)
-                .reads_custom(&directives)
-                .reads_custom(&["role"])
+            // Sent the documents with one of the plugin's directives or
+            // roles or a node kind it collects; a document with none of
+            // them has nothing to record but its title, which `titles`
+            // records. Reads `documents` so pages other plugins generate
+            // are collected too. Writes the labels and standard objects
+            // the document defines to `link-targets`.
+            reads_syntax(Hook::document("collect", Stage::Resolve))
                 .reads_nodes(TREE_KINDS)
                 .reads_metadata(&["title"])
                 .reads_documents()
-                .writes_export(&PAGES),
+                .writes(&PAGES)
+                .writes(&LINK_TARGETS),
             Collect,
         )
         .hook(
             // Reads no node kind, so it is sent every document: the site's
-            // documents, for `doc` and `toctree`.
+            // documents, for `doc` and `toctree`, which it writes to
+            // `link-targets` (`std:doc`).
             Hook::document("titles", Stage::Resolve)
                 .reads_metadata(&["title"])
                 .reads_documents()
-                .writes_export(&TITLES),
+                .writes(&TITLES)
+                .writes(&LINK_TARGETS),
             Titles,
         )
         .hook(
-            // It reads the exports of `collect` and `titles`, which read
-            // the documents it writes, so data flow does not order the
-            // pairs; and `apply` (after `site`) writes what `collect`
+            // It reads the collections of `collect` and `titles`, which
+            // read the documents it writes, so data flow does not order
+            // the pairs; and `apply` (after `site`) writes what `collect`
             // reads, a one-way flow that would order `apply`, and through
             // it `site`, before `collect`. `after` keeps it after the
-            // hooks whose exports it reads.
+            // hooks whose collections it reads. It writes the index page's
+            // link targets.
             Hook::project("site", Stage::Resolve)
-                .reads_export(&PAGES)
-                .reads_export(&TITLES)
-                .writes_export(&SITE)
+                .reads(&PAGES)
+                .reads(&TITLES)
+                .writes(&SITE)
+                .writes(&LINK_TARGETS)
                 .writes_documents()
                 .after("sphinx-addons/collect")
                 .after("sphinx-addons/titles"),
             BuildSite,
         )
         .hook(
-            // Sent the documents with one of the plugin's nodes, a code
-            // block (`highlight_language`), or a node kind it numbers or
-            // takes ids from. Writes anything: the glossary's terms and
-            // definitions and `confval`'s `:type:` and `:default:` are
-            // parsed by the document's parser, and `todolist` copies the
-            // todos' content, so the kinds it inserts are not known.
-            // Writing anything, it writes the node kinds `collect` reads:
-            // that one-way flow would order it before `collect`, and so
-            // before `site`, whose export it reads. `after` keeps it after
-            // `site`. It reads `nav_children` to keep a page's own value.
-            Hook::document("apply", Stage::Resolve)
-                .reads_custom(&directives)
-                .reads_custom(&["role"])
+            // Sent the documents with one of the plugin's directives or
+            // roles, a code block (`highlight_language`), or a node kind
+            // it numbers or takes ids from. Writes every node kind: the
+            // glossary's terms and definitions and `confval`'s `:type:`
+            // and `:default:` are parsed by the document's parser, and
+            // `todolist` copies the todos' content, so the kinds it
+            // inserts are not known. Its cross-reference roles become
+            // `pending_reference` nodes, which `transform-links` resolves
+            // against `link-targets`. Writing every kind, it writes the
+            // node kinds `collect` reads: that one-way flow would order it
+            // before `collect`, and so before `site`, whose collection it
+            // reads. `after` keeps it after `site`. It reads
+            // `nav_children` to keep a page's own value, and sets it from
+            // toctrees.
+            reads_syntax(Hook::document("apply", Stage::Resolve))
                 .reads_nodes([Kind::CodeBlock])
                 .reads_nodes(TREE_KINDS)
                 .reads_metadata(&["nav_children"])
-                .reads_export(&SITE)
+                .reads(&SITE)
                 .reads_documents()
-                .writes_any()
+                .writes_all_nodes()
+                .writes_metadata(&["nav_children"])
                 .after("sphinx-addons/site"),
             Apply,
         )
         .cacheable()
+}
+
+/// `hook`, reading the plugin's directives and roles (the parsers make
+/// `directive` and `role` nodes of them).
+fn reads_syntax<S>(mut hook: Hook<S>) -> Hook<S> {
+    let syntax = syntax();
+    for d in &syntax.directives {
+        hook = hook.reads_directive(&d.name);
+    }
+    for r in &syntax.roles {
+        hook = hook.reads_role(&r.name);
+    }
+    hook
 }
 
 /// What the plugin defines: its directives and roles, and the custom node
@@ -263,23 +346,25 @@ fn defines() -> Defines {
             .directives
             .into_iter()
             .map(|syntax| Definition {
+                // `code-block`, `sourcecode`, `math` and `rubric` replace
+                // reStructuredText's own.
+                is_override: lsdocs_rst::standard_directives().contains(&syntax.name.as_str()),
                 syntax,
-                is_override: false,
             })
             .collect(),
         roles: syntax
             .roles
             .into_iter()
             .map(|syntax| Definition {
+                is_override: lsdocs_rst::standard_roles().contains(&syntax.name.as_str()),
                 syntax,
-                is_override: false,
             })
             .collect(),
     }
 }
 
 /// One document's `title` metadata, if it is a string.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Shape)]
 struct Title {
     title: Option<String>,
 }
@@ -627,6 +712,56 @@ pub(crate) fn warning(span: Option<Span>, message: impl Into<String>) -> Diagnos
     }
 }
 
+/// Turns the plugin's `directive` and `role` nodes into the `custom`
+/// nodes the expansion works on: a directive's as `custom:<name>` with
+/// the attributes `argument`, `options` and `content`, a role's as
+/// `custom:role` with `name` and `text`. Those of other plugins are left
+/// alone.
+pub(crate) fn adopt(nodes: &mut [Node], syntax: &Syntax) {
+    for node in nodes.iter_mut() {
+        match node {
+            Node::Directive(d) if syntax.directives.iter().any(|s| s.name == d.name) => {
+                let d = std::mem::take(d);
+                let mut attrs = BTreeMap::new();
+                if let Some(argument) = d.argument {
+                    attrs.insert("argument".to_owned(), Value::String(argument));
+                }
+                if !d.options.is_empty() {
+                    attrs.insert(
+                        "options".to_owned(),
+                        Value::Object(d.options.into_iter().collect()),
+                    );
+                }
+                if let Some(content) = d.content {
+                    attrs.insert("content".to_owned(), Value::String(content));
+                }
+                *node = Node::Custom(Custom {
+                    span: d.span,
+                    kind: d.name,
+                    attrs,
+                    children: d.children,
+                });
+            }
+            Node::Role(r) if syntax.roles.iter().any(|s| s.name == r.name) => {
+                let r = std::mem::take(r);
+                let mut attrs = BTreeMap::new();
+                attrs.insert("name".to_owned(), Value::String(r.name));
+                attrs.insert("text".to_owned(), Value::String(r.text));
+                *node = Node::Custom(Custom {
+                    span: r.span,
+                    kind: "role".to_owned(),
+                    attrs,
+                    children: r.children,
+                });
+            }
+            _ => {}
+        }
+        if let Some(children) = node.children_mut() {
+            adopt(children, syntax);
+        }
+    }
+}
+
 /// Expands the directives of a document.
 fn expand(
     document: &mut Document,
@@ -647,12 +782,16 @@ impl InspectDocument for Collect {
     ) -> PluginResult<()> {
         let options = Options::read(ctx.settings())?;
         let mut document = doc.clone();
+        adopt(&mut document.children, &syntax());
         directives::std_domain::parse_pieces(&mut document, ctx).await;
         let (notes, _) = expand(&mut document, &options, ctx);
         for file in &notes.files {
             out.depends_on(file.clone());
         }
-        out.export(&PAGES, roles::collect(&document, &notes, &options))
+        for entry in roles::link_targets(&document, &notes) {
+            out.add(&LINK_TARGETS, entry)?;
+        }
+        out.add(&PAGES, roles::collect(&document, &notes, &options))
     }
 }
 
@@ -668,22 +807,35 @@ impl InspectDocument for Titles {
             .get("title")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        out.export(&TITLES, Title { title })
+        out.add(
+            &LINK_TARGETS,
+            LinkTargetEntry::new(
+                "doc",
+                &roles::document_name(&doc.source),
+                &doc.source,
+                None,
+                title.as_deref(),
+            ),
+        )?;
+        out.add(&TITLES, Title { title })
     }
 }
 
 impl RunProject for BuildSite {
     async fn run(&self, out: &mut ProjectOutput, ctx: &Context) -> PluginResult<()> {
         let options = Options::read(ctx.settings())?;
-        let pages = ctx.read(&PAGES)?;
-        let titles = ctx.read(&TITLES)?;
+        let pages = ctx.entries(&PAGES)?;
+        let titles = ctx.entries(&TITLES)?;
         let mut site: serde_json::Map<String, Value> = pages
             .iter()
-            .map(|(source, page)| (source.clone(), page.clone()))
+            .filter_map(|e| Some((e.source.clone()?, e.value.clone())))
             .collect();
         // A document `collect` was not sent has none of the nodes it
         // reads: it records what `collect` would have, its title alone.
-        for (source, title) in titles.iter() {
+        for entry in titles.iter() {
+            let (Some(source), title) = (&entry.source, &entry.value) else {
+                continue;
+            };
             if !site.contains_key(source) {
                 let mut document = Document::new(source.clone());
                 if let Some(title) = &title.title {
@@ -698,8 +850,24 @@ impl RunProject for BuildSite {
         let site = Value::Object(site);
         if let Some(index) = roles::genindex(&site) {
             out.document(index);
+            // `:doc:`genindex`` and `:ref:`genindex`` reach it. As in
+            // Sphinx, `genindex` is a reserved label: it names the page
+            // itself, ahead of any anchor of that name (the index page's
+            // own section has one).
+            let title = Some("Index");
+            out.add(
+                &LINK_TARGETS,
+                LinkTargetEntry::new("doc", "genindex", roles::GENINDEX, None, title),
+            )?;
+            out.add(
+                &LINK_TARGETS,
+                LinkTargetEntry {
+                    priority: Some(-1),
+                    ..LinkTargetEntry::new("label", "genindex", roles::GENINDEX, None, title)
+                },
+            )?;
         }
-        out.export(&SITE, site)
+        out.add(&SITE, site)
     }
 }
 
@@ -711,10 +879,13 @@ impl RewriteDocument for Apply {
         ctx: &Context,
     ) -> PluginResult<()> {
         let options = Options::read(ctx.settings())?;
+        adopt(&mut document.children, &syntax());
         directives::std_domain::parse_pieces(document, ctx).await;
         let (notes, mut diagnostics) = expand(document, &options, ctx);
-        let collected = ctx.read(&SITE)?;
-        let site = roles::Site::new(&collected, &ctx.project().files, &options);
+        let collected = ctx.entries(&SITE)?;
+        let empty = Value::Null;
+        let collected = collected.first().map_or(&empty, |e| &e.value);
+        let site = roles::Site::new(collected, &ctx.project().files, &options);
         // The pages toctrees name are this page's children in the
         // navigation (`transform-nav`), unless the page says otherwise.
         let named = site.toctree_documents(&document.source);
