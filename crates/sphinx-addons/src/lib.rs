@@ -850,8 +850,10 @@ impl RunProject for BuildSite {
         let site = Value::Object(site);
         if let Some(index) = roles::genindex(&site) {
             out.document(index);
-            // `:doc:`genindex`` and `:ref:`genindex`` reach it; an anchor
-            // of that name wins the latter.
+            // `:doc:`genindex`` and `:ref:`genindex`` reach it. As in
+            // Sphinx, `genindex` is a reserved label: it names the page
+            // itself, ahead of any anchor of that name (the index page's
+            // own section has one).
             let title = Some("Index");
             out.add(
                 &LINK_TARGETS,
@@ -860,7 +862,7 @@ impl RunProject for BuildSite {
             out.add(
                 &LINK_TARGETS,
                 LinkTargetEntry {
-                    priority: Some(1),
+                    priority: Some(-1),
                     ..LinkTargetEntry::new("label", "genindex", roles::GENINDEX, None, title)
                 },
             )?;
