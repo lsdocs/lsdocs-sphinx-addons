@@ -43,17 +43,16 @@ Its settings and behavior are described in the lsdocs documentation
   and the metadata key `nav_children`), since the
   glossary's terms and definitions, `confval`'s `:type:` and
   `:default:` (parsed by the document's parser) and `todolist`'s copies
-  of the todos can hold any node kind; it is ordered against every hook
-  of its stage. `collect` copies a todo's content whole into its
-  collection (for `todolist`) but declares only the `todo` directive: a hook unrelated to
-  it that rewrites nodes inside a todo (extras' buttons, say) may run
-  before or after it, so a `todolist` may copy that content either way.
-  Heading text (for titles and section trees) is declared as `heading`.
-- `collect` and `titles` read `documents`, so other plugins' generated
-  pages are collected. The hooks run in `edit`, so pages generated in
-  `draft` (where generators belong) always come before `genindex.md` and
-  are in the index. A generator in `edit` that is listed after this
-  plugin is also ordered before `collect`, by data flow.
+  of the todos can hold any node kind. It runs early in `edit`
+  (priority 300), before the hooks that read what it writes.
+- `collect`, `titles` (both at priority 700) and `site` (800) run in the
+  `generate` stage: after other plugins' generators at a lower priority
+  (apidoc's at 500), so their pages are collected and in `genindex.md`.
+  A page generated later (at a higher priority, or in a later stage) is
+  not. `collect` sees pages before any `draft` or `edit` hook: a
+  `todolist` copies a todo's content as parsed, before a hook that
+  rewrites nodes inside it (extras' buttons, say; #25), and titles and
+  section trees take heading text as parsed (#26).
 - The collections `sphinx-addons-pages`, `sphinx-addons-titles` and
   `sphinx-addons-site` are global to the project, so two configured
   instances of the plugin both write them.

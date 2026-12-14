@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+use lsdocs_plugin_sdk::Priority;
 use lsdocs_plugin_sdk::doctree::{Document, Link, Node, plain_text};
-use lsdocs_plugin_sdk::protocol::{Diagnostic, InitializeParams, ProjectInfo};
+use lsdocs_plugin_sdk::protocol::{Diagnostic, InitializeParams, ProjectInfo, Stage};
 use lsdocs_plugin_sdk::relative_path;
 use lsdocs_plugin_sdk::testing::{context_with_parsers, run};
 use serde_json::{Value, json};
@@ -1462,6 +1463,24 @@ const DIRECTIVE_NAMES: &[&str] = &[
 ];
 
 /// The declarations, as written down in the PR description.
+/// `collect` and `titles` run late in `generate` (after other plugins'
+/// generators, so they collect their pages), `site` after them, and
+/// `apply` early in `edit`.
+#[test]
+fn pipeline_priorities() {
+    let setup = lsdocs_plugin_sdk::testing::setup(&plugin(), InitializeParams::default());
+    let hooks = plugin().capabilities_for(&setup).hooks;
+    let hook = |id: &str| hooks.iter().find(|h| h.id == id).unwrap();
+    let (collect, titles, site, apply) =
+        (hook("collect"), hook("titles"), hook("site"), hook("apply"));
+    for h in [collect, titles, site] {
+        assert_eq!(h.stage, Stage::Generate, "{}", h.id);
+    }
+    assert!(collect.priority > Priority::NORMAL);
+    assert!(collect.priority < site.priority && titles.priority < site.priority);
+    assert_eq!((apply.stage, apply.priority), (Stage::Edit, 300));
+}
+
 #[test]
 fn declares_hooks() {
     let setup = lsdocs_plugin_sdk::testing::setup(&plugin(), InitializeParams::default());
@@ -1504,33 +1523,36 @@ fn declares_hooks() {
             {
                 "id": "collect",
                 "scope": "document",
-                "stage": "edit",
+                "stage": "generate",
+                "priority": 700,
                 "reads": reads(&[
                     &syntax_items,
                     &tree,
-                    &[json!({"metadata": "title"}), json!({"documents": {}})],
+                    &[json!({"metadata": "title"})],
                 ]),
                 "writes": [pages, link_targets]
             },
             {
                 "id": "titles",
                 "scope": "document",
-                "stage": "edit",
-                "reads": [{"metadata": "title"}, {"documents": {}}],
+                "stage": "generate",
+                "priority": 700,
+                "reads": [{"metadata": "title"}],
                 "writes": [titles, link_targets]
             },
             {
                 "id": "site",
                 "scope": "project",
-                "stage": "edit",
+                "stage": "generate",
+                "priority": 800,
                 "reads": [pages, titles],
-                "writes": [site, link_targets, {"documents": {}}],
-                "after": ["sphinx-addons/collect", "sphinx-addons/titles"]
+                "writes": [site, link_targets, {"documents": {}}]
             },
             {
                 "id": "apply",
                 "scope": "document",
                 "stage": "edit",
+                "priority": 300,
                 "reads": reads(&[
                     &syntax_items,
                     &[json!({"node": "code_block"})],
@@ -1538,11 +1560,9 @@ fn declares_hooks() {
                     &[
                         json!({"metadata": "nav_children"}),
                         site.clone(),
-                        json!({"documents": {}}),
                     ],
                 ]),
-                "writes": [{"node": "*"}, {"metadata": "nav_children"}],
-                "after": ["sphinx-addons/site"]
+                "writes": [{"node": "*"}, {"metadata": "nav_children"}]
             }
         ])
     );

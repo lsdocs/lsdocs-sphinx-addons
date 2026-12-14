@@ -10,7 +10,8 @@
 //! into core nodes (and a few custom ones renderers style), and its
 //! cross-reference roles into `pending_reference` nodes, which
 //! `transform-links` resolves against the `link-targets` collection. Its
-//! hooks, all in stage `edit`:
+//! hooks, `collect`, `titles` and `site` in stage `generate` (late, after
+//! other plugins' generators) and `apply` early in stage `edit`:
 //!
 //! - `collect` (document): expands a copy of each document with the
 //!   plugin's nodes and records what other documents need from it
@@ -138,8 +139,8 @@ use std::collections::BTreeMap;
 
 use lsdocs_plugin_sdk::doctree::{Custom, Document, LinkTarget, Node, Span, text};
 use lsdocs_plugin_sdk::hooks::{
-    Collection, DocumentOutput, Hook, InspectDocument, ProjectOutput, Rewrite, RewriteDocument,
-    RunProject,
+    Collection, DocumentOutput, Hook, InspectDocument, Priority, ProjectOutput, Rewrite,
+    RewriteDocument, RunProject,
 };
 use lsdocs_plugin_sdk::protocol::{
     ArgumentSyntax, ContentSyntax, Defines, Definition, Diagnostic, DirectiveSyntax,
@@ -248,13 +249,13 @@ pub fn plugin() -> Plugin {
             // Sent the documents with one of the plugin's directives or
             // roles or a node kind it collects; a document with none of
             // them has nothing to record but its title, which `titles`
-            // records. Reads `documents` so pages other plugins generate
-            // are collected too. Writes the labels and standard objects
-            // the document defines to `link-targets`.
-            reads_syntax(Hook::document("collect", Stage::Edit))
+            // records. Writes the labels and standard objects the document
+            // defines to `link-targets`. In `generate`, late (700): after
+            // other plugins' generators (apidoc's at 500), so their pages
+            // are collected too.
+            reads_syntax(Hook::document("collect", Stage::Generate).priority(Priority::LATE))
                 .reads_nodes(TREE_KINDS)
                 .reads_metadata(&["title"])
-                .reads_documents()
                 .writes(&PAGES)
                 .writes(&LINK_TARGETS),
             Collect,
@@ -262,30 +263,26 @@ pub fn plugin() -> Plugin {
         .hook(
             // Reads no node kind, so it is sent every document: the site's
             // documents, for `doc` and `toctree`, which it writes to
-            // `link-targets` (`std:doc`).
-            Hook::document("titles", Stage::Edit)
+            // `link-targets` (`std:doc`). With `collect`, late in
+            // `generate`, so generated pages are listed.
+            Hook::document("titles", Stage::Generate)
+                .priority(Priority::LATE)
                 .reads_metadata(&["title"])
-                .reads_documents()
                 .writes(&TITLES)
                 .writes(&LINK_TARGETS),
             Titles,
         )
         .hook(
-            // It reads the collections of `collect` and `titles`, which
-            // read the documents it writes, so data flow does not order
-            // the pairs; and `apply` (after `site`) writes what `collect`
-            // reads, a one-way flow that would order `apply`, and through
-            // it `site`, before `collect`. `after` keeps it after the
-            // hooks whose collections it reads. It writes the index page's
-            // link targets.
-            Hook::project("site", Stage::Edit)
+            // At 800, after `collect` and `titles`, whose collections it
+            // reads. It writes the index page's link targets and generates
+            // the index page, which every later stage's hooks see.
+            Hook::project("site", Stage::Generate)
+                .priority(800)
                 .reads(&PAGES)
                 .reads(&TITLES)
                 .writes(&SITE)
                 .writes(&LINK_TARGETS)
-                .writes_documents()
-                .after("sphinx-addons/collect")
-                .after("sphinx-addons/titles"),
+                .writes_documents(),
             BuildSite,
         )
         .hook(
@@ -297,21 +294,18 @@ pub fn plugin() -> Plugin {
             // `todolist` copies the todos' content, so the kinds it
             // inserts are not known. Its cross-reference roles become
             // `pending_reference` nodes, which `transform-links` resolves
-            // against `link-targets`. Writing every kind, it writes the
-            // node kinds `collect` reads: that one-way flow would order it
-            // before `collect`, and so before `site`, whose collection it
-            // reads. `after` keeps it after `site`. It reads
-            // `nav_children` to keep a page's own value, and sets it from
-            // toctrees.
-            reads_syntax(Hook::document("apply", Stage::Edit))
+            // against `link-targets`. In `edit`, after `site` (in
+            // `generate`), whose collection it reads; early (300), before
+            // the hooks that read what it writes (transform-links). It
+            // reads `nav_children` to keep a page's own value, and sets it
+            // from toctrees.
+            reads_syntax(Hook::document("apply", Stage::Edit).priority(Priority::EARLY))
                 .reads_nodes([Kind::CodeBlock])
                 .reads_nodes(TREE_KINDS)
                 .reads_metadata(&["nav_children"])
                 .reads(&SITE)
-                .reads_documents()
                 .writes_all_nodes()
-                .writes_metadata(&["nav_children"])
-                .after("sphinx-addons/site"),
+                .writes_metadata(&["nav_children"]),
             Apply,
         )
         .cacheable()
