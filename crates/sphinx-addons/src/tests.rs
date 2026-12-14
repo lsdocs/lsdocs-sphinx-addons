@@ -1504,7 +1504,7 @@ fn declares_hooks() {
             {
                 "id": "collect",
                 "scope": "document",
-                "stage": "resolve",
+                "stage": "edit",
                 "reads": reads(&[
                     &syntax_items,
                     &tree,
@@ -1515,14 +1515,14 @@ fn declares_hooks() {
             {
                 "id": "titles",
                 "scope": "document",
-                "stage": "resolve",
+                "stage": "edit",
                 "reads": [{"metadata": "title"}, {"documents": {}}],
                 "writes": [titles, link_targets]
             },
             {
                 "id": "site",
                 "scope": "project",
-                "stage": "resolve",
+                "stage": "edit",
                 "reads": [pages, titles],
                 "writes": [site, link_targets, {"documents": {}}],
                 "after": ["sphinx-addons/collect", "sphinx-addons/titles"]
@@ -1530,7 +1530,7 @@ fn declares_hooks() {
             {
                 "id": "apply",
                 "scope": "document",
-                "stage": "resolve",
+                "stage": "edit",
                 "reads": reads(&[
                     &syntax_items,
                     &[json!({"node": "code_block"})],
