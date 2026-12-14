@@ -10,7 +10,7 @@
 //! into core nodes (and a few custom ones renderers style), and its
 //! cross-reference roles into `pending_reference` nodes, which
 //! `transform-links` resolves against the `link-targets` collection. Its
-//! hooks, all in stage `resolve`:
+//! hooks, all in stage `edit`:
 //!
 //! - `collect` (document): expands a copy of each document with the
 //!   plugin's nodes and records what other documents need from it
@@ -35,7 +35,7 @@
 //! cross-reference roles, the code blocks of `code-block` and
 //! `literalinclude`), whatever the config order: `apply` writes what
 //! `transform-links` reads in its stage, and the other two run in
-//! `decorate`. `code-block`, `sourcecode`, `math` and `rubric` override
+//! `layout`. `code-block`, `sourcecode`, `math` and `rubric` override
 //! reStructuredText's own directives.
 //!
 //! Directives:
@@ -251,7 +251,7 @@ pub fn plugin() -> Plugin {
             // records. Reads `documents` so pages other plugins generate
             // are collected too. Writes the labels and standard objects
             // the document defines to `link-targets`.
-            reads_syntax(Hook::document("collect", Stage::Resolve))
+            reads_syntax(Hook::document("collect", Stage::Edit))
                 .reads_nodes(TREE_KINDS)
                 .reads_metadata(&["title"])
                 .reads_documents()
@@ -263,7 +263,7 @@ pub fn plugin() -> Plugin {
             // Reads no node kind, so it is sent every document: the site's
             // documents, for `doc` and `toctree`, which it writes to
             // `link-targets` (`std:doc`).
-            Hook::document("titles", Stage::Resolve)
+            Hook::document("titles", Stage::Edit)
                 .reads_metadata(&["title"])
                 .reads_documents()
                 .writes(&TITLES)
@@ -278,7 +278,7 @@ pub fn plugin() -> Plugin {
             // it `site`, before `collect`. `after` keeps it after the
             // hooks whose collections it reads. It writes the index page's
             // link targets.
-            Hook::project("site", Stage::Resolve)
+            Hook::project("site", Stage::Edit)
                 .reads(&PAGES)
                 .reads(&TITLES)
                 .writes(&SITE)
@@ -303,7 +303,7 @@ pub fn plugin() -> Plugin {
             // reads. `after` keeps it after `site`. It reads
             // `nav_children` to keep a page's own value, and sets it from
             // toctrees.
-            reads_syntax(Hook::document("apply", Stage::Resolve))
+            reads_syntax(Hook::document("apply", Stage::Edit))
                 .reads_nodes([Kind::CodeBlock])
                 .reads_nodes(TREE_KINDS)
                 .reads_metadata(&["nav_children"])
