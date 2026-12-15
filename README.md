@@ -50,9 +50,10 @@ Its settings and behavior are described in the lsdocs documentation
   (apidoc's at 500), so their pages are collected and in `genindex.md`.
   A page generated later (at a higher priority, or in a later stage) is
   not. `collect` sees pages before any `draft` or `edit` hook: a
-  `todolist` copies a todo's content as parsed, before a hook that
-  rewrites nodes inside it (extras' buttons, say; #25), and titles and
-  section trees take heading text as parsed (#26).
+  `todolist` copies a todo's content before a `draft` or `edit` hook
+  that rewrites nodes inside it (#25; extras' buttons are expanded
+  before, in `generate` at 600), and titles and section trees take
+  heading text before such hooks rewrite it (#26).
 - The collections `sphinx-addons-pages`, `sphinx-addons-titles` and
   `sphinx-addons-site` are global to the project, so two configured
   instances of the plugin both write them.
