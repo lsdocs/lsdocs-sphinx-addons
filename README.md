@@ -10,9 +10,11 @@ the directives and roles Sphinx adds to docutils (code blocks and
 `toctree`, `math` labels, the index, the cross-reference roles: `ref`,
 `doc`, `numref`, `term`, ..., and the rest of the standard domain:
 `program`, `option`, `envvar`, `confval`, `productionlist`, `describe`
-and their roles), in reStructuredText and in Markdown (MyST's syntax)
-alike, declared as syntax extensions. Its tests parse with
-lsdocs-parser-rst and lsdocs-parser-markdown (its MyST dialect).
+and their roles; and the reStructuredText domain: `rst:directive`,
+`rst:directive:option`, `rst:role`, `rst:dir` and `rst:role`), in
+reStructuredText and in Markdown (MyST's syntax) alike, declared as syntax
+extensions. Its tests parse with lsdocs-parser-rst and
+lsdocs-parser-markdown (its MyST dialect).
 
 Its settings and behavior are described in the lsdocs documentation
 (https://lsdocs.github.io, "sphinx-addons").
@@ -59,11 +61,14 @@ Its settings and behavior are described in the lsdocs documentation
   instances of the plugin both write them.
 - Cross-references are resolved by `transform-links` (against the
   `link-targets` collection, which this plugin writes for documents,
-  labels and the standard domain's objects): without it in the config,
-  they stay pending references and the host reports them. `std:label`
-  entries are named by anchor id; labels written with other case or
-  spaces are found through the parsers' label object targets, which
-  `transform-links` writes.
+  labels, the standard domain's objects and the reStructuredText
+  domain's): without it in the config, they stay pending references and
+  the host reports them. `std:label` entries are named by anchor id;
+  labels written with other case or spaces are found through the
+  parsers' label object targets, which `transform-links` writes.
+- reStructuredText domain: as in the standard domain, references to an
+  object described twice go to the first description, and ids drop
+  characters outside ASCII.
 
 ## TODO
 

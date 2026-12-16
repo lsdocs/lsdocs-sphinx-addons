@@ -106,6 +106,7 @@ fn resolve(nodes: &mut [Node], targets: &[LinkTargetEntry], source: &str) {
                 "ref" | "numref" => &["label"],
                 "keyword" => &["keyword", "label"],
                 "option" => &["cmdoption", "option"],
+                "dir" => &["directive", "directive:option"],
                 "any" => &[],
                 role => &[role][..],
             };
@@ -1017,6 +1018,134 @@ async fn std_references() {
 }
 
 #[tokio::test]
+async fn rst_objects() {
+    let t = same(
+        ".. rst:directive:: .. figure:: path\n\n   A figure.\n\n\
+         \x20  .. rst:directive:option:: width: length\n      :type: length\n\n\
+         .. rst:directive:option:: class\n\n\
+         .. rst:role:: math\n   :no-index-entry:\n\n\
+         .. rst:directive:: note\n   :no-index:\n",
+        "````{rst:directive} .. figure:: path\n\nA figure.\n\n\
+         ```{rst:directive:option} width: length\n:type: length\n```\n````\n\n\
+         ```{rst:directive:option} class\n```\n\n\
+         ```{rst:role} math\n:no-index-entry:\n```\n\n\
+         ```{rst:directive} note\n:no-index:\n```\n",
+        Value::Null,
+    )
+    .await;
+    let targets: Vec<(Value, Value, Value)> = of_type(&t, "object_target")
+        .into_iter()
+        .map(|o| {
+            assert_eq!(o["domain"], "rst");
+            (o["id"].clone(), o["kind"].clone(), o["name"].clone())
+        })
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            (
+                json!("directive-figure"),
+                json!("directive"),
+                json!("figure")
+            ),
+            // An option inside a directive is the directive's.
+            (
+                json!("directive-option-figure-width"),
+                json!("directive:option"),
+                json!("figure:width")
+            ),
+            (
+                json!("directive-option-class"),
+                json!("directive:option"),
+                json!("class")
+            ),
+            (json!("role-math"), json!("role"), json!("math")),
+        ]
+    );
+    let figure = &t[0];
+    assert_eq!(
+        figure["attrs"],
+        json!({"domain": "rst", "objtype": "directive"})
+    );
+    let signature = &figure["children"][0]["children"][0]["children"];
+    assert_eq!(plain(&signature[1]), ".. figure::");
+    assert_eq!(signature[2]["value"], " path");
+    let width = &figure["children"][0]["children"][1]["children"][1];
+    assert_eq!(
+        plain(&width["children"][0]["children"][0]),
+        ":width: length (length)"
+    );
+    // `:no-index-entry:` keeps the target, `:no-index:` makes none.
+    assert_eq!(plain(&t[2]["children"][0]["children"][0]), ":math:");
+    assert_eq!(plain(&t[3]["children"][0]["children"][0]), ".. note::");
+    // Index entries as Sphinx makes them: an option of a directive is a
+    // pair with it.
+    let out = build(
+        &[(
+            "a.rst",
+            ".. rst:directive:: figure\n\n   .. rst:directive:option:: width\n\n\
+             .. rst:role:: math\n",
+        )],
+        Value::Null,
+    )
+    .await;
+    let (index, _) = &out[1];
+    assert_eq!(index.source, "genindex.md");
+    let text = plain_text(&index.children);
+    for entry in [
+        "figure (directive)",
+        ":width: (directive option)",
+        "math (role)",
+    ] {
+        assert!(text.contains(entry), "{entry}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn rst_references() {
+    let out = build(
+        &[
+            (
+                "markup.rst",
+                ".. rst:directive:: figure\n\n\
+                 \x20  .. rst:directive:option:: width\n\n\
+                 .. rst:role:: math\n",
+            ),
+            (
+                "use.md",
+                "{rst:dir}`figure`, {rst:dir}`figure:width`, {rst:role}`math`,\n\
+                 {rst:dir}`the figure <figure>`, {rst:role}`nope`\n",
+            ),
+        ],
+        Value::Null,
+    )
+    .await;
+    let t = tree(&out[1].0);
+    assert_eq!(
+        urls(&t),
+        [
+            "markup.rst#directive-figure",
+            "markup.rst#directive-option-figure-width",
+            "markup.rst#role-math",
+            "markup.rst#directive-figure",
+        ]
+    );
+    let para = &t[0]["children"];
+    assert_eq!(para[0]["children"][0]["type"], "inline_code");
+    assert_eq!(plain(&para[6]), "the figure");
+    let missed = of_type(&t, "pending_reference");
+    assert_eq!(missed.len(), 1);
+    assert_eq!(
+        (
+            &missed[0]["domain"],
+            &missed[0]["role"],
+            &missed[0]["target"]
+        ),
+        (&json!("rst"), &json!("role"), &json!("nope"))
+    );
+}
+
+#[tokio::test]
 async fn std_objects_without_targets() {
     let out = build(
         &[(
@@ -1460,6 +1589,9 @@ const DIRECTIVE_NAMES: &[&str] = &[
     "std:envvar",
     "std:confval",
     "std:productionlist",
+    "rst:directive",
+    "rst:directive:option",
+    "rst:role",
 ];
 
 /// The declarations, as written down in the PR description.
@@ -1658,6 +1790,8 @@ const ROLE_NAMES: &[&str] = &[
     "std:numref",
     "std:keyword",
     "std:doc",
+    "rst:dir",
+    "rst:role",
 ];
 
 /// A page with none of the nodes `collect` reads is not sent to it, and

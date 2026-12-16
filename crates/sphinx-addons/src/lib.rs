@@ -18,7 +18,9 @@
 //!   (anchors, terms, toctrees, index entries, ...) in the collection
 //!   `sphinx-addons-pages`, and writes its labels (`std:label`, by anchor
 //!   id) and standard objects (`std:term`, `std:eq`, `std:cmdoption`,
-//!   `std:envvar`, `std:confval`, `std:token`) to `link-targets`;
+//!   `std:envvar`, `std:confval`, `std:token`) and the reStructuredText
+//!   domain's objects (`rst:directive`, `rst:directive:option`,
+//!   `rst:role`) to `link-targets`;
 //! - `titles` (document, every document): records the `title` metadata
 //!   in `sphinx-addons-titles`, so documents `collect` is not sent still
 //!   exist for `doc` and `toctree`, and writes each document to
@@ -66,10 +68,16 @@
 //! | `describe`, `object` | Likewise, with no id or index entry. |
 //! | `productionlist` | A `custom:productionlist` node (`html_tag: pre`) around a `custom:productions` inline (`html_tag: code`), drawn like a code block: grammar productions (`name: tokens`), one per line, the names aligned, each name with an id (`grammar-token-<group>-<name>`) for `token` references, and each `` `token` `` in them a reference. A first line without `:` names their group. |
 //!
-//! `option`, `envvar` and `confval` take `:no-index:` (no ids),
-//! `:no-index-entry:`, `:no-contents-entry:` and `:no-typesetting:` (the
-//! ids alone). The directives and roles of Sphinx's standard domain can be
-//! written with its prefix too (`std:option`, `` :std:ref:`label` ``).
+//! | `rst:directive` | A `custom:desc` node (`domain: rst`, `objtype: directive`), like `option`'s: each signature (`.. name:: args`, or `name`) a term shown as `.. name:: args`, with the id `directive-<name>` and the index entry "name (directive)". The `rst:directive:option`s in its content are its options. |
+//! | `rst:directive:option` | Likewise for an option (`name: argument`, shown as `:name: argument`, then `(type)` from `:type:`): inside an `rst:directive`, named `<directive>:<name>` with the id `directive-option-<directive>-<name>` and a `pair` index entry with the directive; outside one, named `<name>` (`directive-option-<name>`). |
+//! | `rst:role` | Likewise for a role (shown as `:name:`), with the id `role-<name>` and the index entry "name (role)". |
+//!
+//! `option`, `envvar`, `confval` and the `rst:` directives take
+//! `:no-index:` (no ids), `:no-index-entry:`, `:no-contents-entry:` and
+//! `:no-typesetting:` (the ids alone). The directives and roles of
+//! Sphinx's standard domain can be written with its prefix too
+//! (`std:option`, `` :std:ref:`label` ``); those of the reStructuredText
+//! domain have no other names, as in Sphinx.
 //!
 //! Roles:
 //!
@@ -101,6 +109,7 @@
 //! | `envvar` | A link to an environment variable, around its code, with an index entry. |
 //! | `confval`, `token` | A link to a configuration value or grammar token (`group:name`; `~group:name` shows `name`), around its code. |
 //! | `keyword` | A link to a label, around its code. |
+//! | `rst:dir`, `rst:role` | An `rst` pending reference to a directive or one of its options (`figure`, `figure:width`), or to a role, around its code. |
 //!
 //! `custom` inlines have the attribute `inline: true` (and `html_tag`,
 //! `title` where they apply), which `render-html` draws as inline
@@ -127,7 +136,8 @@
 //! they are. `` :ref:`genindex` ``, `` :doc:`genindex` `` and a `genindex`
 //! toctree entry link to it.
 //!
-//! Sphinx's standard domain is here, as Sphinx adds it; other domains
+//! Sphinx's standard and reStructuredText domains are here, as Sphinx adds
+//! them (it registers both in every build); other domains
 //! (`py:function` and the like) belong to the API documentation framework.
 
 mod directives;
@@ -681,6 +691,20 @@ pub(crate) fn syntax() -> Syntax {
         })
         .collect();
     directives.extend(prefixed);
+    // The reStructuredText domain's, which have no names without it.
+    for name in directives::rst_domain::DIRECTIVES {
+        let mut options = object_flags.to_vec();
+        if *name == "rst:directive:option" {
+            options.push(("type", Required));
+        }
+        directives.push(DirectiveSyntax {
+            required_arguments: 1,
+            final_argument_whitespace: true,
+            options: option_kinds_of(options),
+            content: blocks,
+            ..directive(name)
+        });
+    }
     let mut roles: Vec<RoleSyntax> = roles::NAMES
         .iter()
         .map(|name| RoleSyntax {
@@ -690,6 +714,11 @@ pub(crate) fn syntax() -> Syntax {
     for name in directives::std_domain::DOMAIN_ROLES {
         roles.push(RoleSyntax {
             name: format!("std:{name}"),
+        });
+    }
+    for name in directives::rst_domain::ROLES {
+        roles.push(RoleSyntax {
+            name: (*name).to_owned(),
         });
     }
     Syntax { directives, roles }

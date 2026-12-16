@@ -338,7 +338,7 @@ pub(crate) fn sphinx_id(text: &str) -> String {
 
 /// The signatures of a directive's argument: one per line, a backslash
 /// at the end of a line joining it to the next.
-fn signatures(argument: &str) -> Vec<String> {
+pub(super) fn signatures(argument: &str) -> Vec<String> {
     argument
         .replace("\\\n", "")
         .lines()
@@ -469,9 +469,9 @@ impl Expand<'_> {
     /// An id for `term`, as Sphinx's `make_id` makes one: `<prefix>-<term>`
     /// (`sphinx_id`), or `<prefix>-<n>` if that is taken in the document
     /// (or is the prefix alone).
-    fn make_id(&mut self, prefix: &str, term: &str) -> String {
+    pub(super) fn make_id(&mut self, prefix: &str, term: &str) -> String {
         let mut id = Some(sphinx_id(&format!("{prefix}-{term}")))
-            .filter(|id| !id.is_empty() && id != prefix);
+            .filter(|id| !id.is_empty() && *id != sphinx_id(prefix));
         loop {
             match id {
                 Some(found) if !self.ids.contains(&found) => {
