@@ -513,6 +513,7 @@ impl<'a> Expand<'a> {
                         children: vec![text(caption)],
                     }),
                 ],
+                ..Figure::default()
             })],
             None => match id {
                 Some(id) => vec![anchor(&id), block],
