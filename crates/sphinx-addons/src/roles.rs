@@ -206,7 +206,9 @@ fn sections(nodes: &[Node]) -> Vec<Value> {
 /// the standard domain's objects its roles name, by the names
 /// [`Site::role`] gives its `pending_reference` nodes: terms (lower
 /// case), equations (titled with their number), options, environment
-/// variables, configuration values and grammar tokens.
+/// variables, configuration values and grammar tokens; and the objects of
+/// the reStructuredText domain (`rst:directive`, `rst:directive:option`,
+/// `rst:role`), by their names.
 pub(crate) fn link_targets(document: &Document, notes: &Notes) -> Vec<LinkTargetEntry> {
     let source = document.source.as_str();
     let mut out = Vec::new();
@@ -257,6 +259,12 @@ pub(crate) fn link_targets(document: &Document, notes: &Notes) -> Vec<LinkTarget
                 None,
             ));
         }
+    }
+    for (kind, name, id) in &notes.rst_objects {
+        out.push(LinkTargetEntry {
+            domain: "rst".to_owned(),
+            ..LinkTargetEntry::new(kind, name, source, Some(id), None)
+        });
     }
     for (label, number) in &notes.equations {
         out.push(LinkTargetEntry::new(
@@ -568,6 +576,23 @@ impl<'a> Site<'a> {
                 )],
             },
             "numref" => self.numref(&target, title.as_deref(), span, out),
+            // The reStructuredText domain's: `rst` pending references
+            // showing code, the names as written (`directive:option` for
+            // an option of a directive).
+            "rst:dir" | "rst:role" => {
+                let mut reference = pending(
+                    &name[4..],
+                    &target,
+                    title.is_some(),
+                    Vec::new(),
+                    vec![Node::InlineCode(InlineCode { span, value: shown })],
+                    span,
+                );
+                if let Node::PendingReference(r) = &mut reference {
+                    "rst".clone_into(&mut r.domain);
+                }
+                vec![reference]
+            }
             "option" | "envvar" | "confval" | "token" | "keyword" => {
                 self.std_object(c, name, title.as_deref(), &target)
             }

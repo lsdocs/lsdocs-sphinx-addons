@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{Options, warning};
 
+pub(crate) mod rst_domain;
 pub(crate) mod std_domain;
 
 /// What expanding a document found, for the collect pass.
@@ -43,6 +44,9 @@ pub(crate) struct Notes {
     /// Grammar tokens (`group:name`, or `name` outside a group) and their
     /// anchors.
     pub tokens: BTreeMap<String, String>,
+    /// Objects of the reStructuredText domain: their kind (`directive`,
+    /// `directive:option`, `role`), name and anchor, in document order.
+    pub rst_objects: Vec<(String, String, String)>,
 }
 
 /// A directive's parts, as the parsers make them.
@@ -118,6 +122,9 @@ pub(crate) struct Expand<'a> {
     highlight: Option<String>,
     /// The program a `program` directive set, for options.
     program: Option<String>,
+    /// The `rst:directive`s being described, innermost last: the
+    /// `rst:directive:option`s inside one are its options.
+    rst_directives: Vec<String>,
     /// The ids the document has, so that new ones are unique.
     ids: std::collections::BTreeSet<String>,
     /// The fallback numbers given so far, by id prefix.
@@ -158,7 +165,9 @@ const DIRECTIVES: &[&str] = &[
 /// Whether `kind` is a directive handled here.
 fn is_directive(kind: &str) -> bool {
     let kind = std_domain::directive_name(kind);
-    DIRECTIVES.contains(&kind) || std_domain::DIRECTIVES.contains(&kind)
+    DIRECTIVES.contains(&kind)
+        || std_domain::DIRECTIVES.contains(&kind)
+        || rst_domain::DIRECTIVES.contains(&kind)
 }
 
 impl<'a> Expand<'a> {
@@ -169,6 +178,7 @@ impl<'a> Expand<'a> {
             project,
             highlight: options.highlight_language.clone(),
             program: None,
+            rst_directives: Vec::new(),
             ids: std::collections::BTreeSet::new(),
             serials: BTreeMap::new(),
             todos: 0,
@@ -257,6 +267,10 @@ impl<'a> Expand<'a> {
         if d.kind == "productionlist" {
             // Its content is text, not nodes.
             return self.productionlist(&d);
+        }
+        if rst_domain::DIRECTIVES.contains(&d.kind.as_str()) {
+            // It expands its content itself, knowing what it describes.
+            return self.rst_object(d);
         }
         let children = std::mem::take(&mut d.children);
         let mut children = self.nodes(children);
@@ -827,10 +841,15 @@ fn anchor(id: &str) -> Node {
 /// A target of the standard domain: `kind` (`cmdoption`, `envvar`,
 /// `term`, ...) named `name`, at `id`.
 fn object_target(id: &str, kind: &str, name: &str) -> Node {
+    object_target_in("std", id, kind, name)
+}
+
+/// A target of `domain`: `kind` named `name`, at `id`.
+fn object_target_in(domain: &str, id: &str, kind: &str, name: &str) -> Node {
     Node::ObjectTarget(lsdocs_plugin_sdk::doctree::ObjectTarget {
         span: None,
         id: id.to_owned(),
-        domain: "std".to_owned(),
+        domain: domain.to_owned(),
         kind: kind.to_owned(),
         name: name.to_owned(),
         display: None,
