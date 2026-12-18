@@ -140,6 +140,7 @@
 //! them (it registers both in every build); other domains
 //! (`py:function` and the like) belong to the API documentation framework.
 
+mod descriptions;
 mod directives;
 mod roles;
 #[cfg(test)]
@@ -154,7 +155,7 @@ use lsdocs_plugin_sdk::hooks::{
 };
 use lsdocs_plugin_sdk::protocol::{
     ArgumentSyntax, ContentSyntax, Defines, Definition, Diagnostic, DirectiveSyntax,
-    NodeDefinition, OptionSyntax, RoleSyntax, Severity, Stage, Syntax,
+    NodeDefinition, OptionSpec, OptionSyntax, RoleSyntax, Severity, Stage, Syntax,
 };
 use lsdocs_plugin_sdk::shape::{Inline, Target};
 use lsdocs_plugin_sdk::{Context, Kind, Plugin, PluginError, PluginResult, Shape};
@@ -456,14 +457,16 @@ fn directive(name: &str) -> DirectiveSyntax {
     }
 }
 
-fn option_kinds<const N: usize>(list: [(&str, OptionSyntax); N]) -> BTreeMap<String, OptionSyntax> {
+fn option_kinds<const N: usize>(list: [(&str, OptionSyntax); N]) -> BTreeMap<String, OptionSpec> {
     option_kinds_of(list)
 }
 
 fn option_kinds_of<'n>(
     list: impl IntoIterator<Item = (&'n str, OptionSyntax)>,
-) -> BTreeMap<String, OptionSyntax> {
-    list.into_iter().map(|(n, k)| (n.to_owned(), k)).collect()
+) -> BTreeMap<String, OptionSpec> {
+    list.into_iter()
+        .map(|(n, k)| (n.to_owned(), k.into()))
+        .collect()
 }
 
 /// Options `code-block` and `literalinclude` share.
@@ -489,10 +492,7 @@ pub(crate) fn syntax() -> Syntax {
     for name in ["code-block", "sourcecode"] {
         directives.push(DirectiveSyntax {
             optional_arguments: 1,
-            options: code_options()
-                .into_iter()
-                .map(|(n, k)| (n.to_owned(), k))
-                .collect(),
+            options: option_kinds_of(code_options()),
             content: ContentSyntax::Text,
             ..directive(name)
         });
@@ -516,10 +516,7 @@ pub(crate) fn syntax() -> Syntax {
     directives.push(DirectiveSyntax {
         required_arguments: 1,
         final_argument_whitespace: true,
-        options: include
-            .into_iter()
-            .map(|(n, k)| (n.to_owned(), k))
-            .collect(),
+        options: option_kinds_of(include),
         ..directive("literalinclude")
     });
     directives.push(DirectiveSyntax {
@@ -709,19 +706,41 @@ pub(crate) fn syntax() -> Syntax {
         .iter()
         .map(|name| RoleSyntax {
             name: (*name).to_owned(),
+            ..RoleSyntax::default()
         })
         .collect();
     for name in directives::std_domain::DOMAIN_ROLES {
         roles.push(RoleSyntax {
             name: format!("std:{name}"),
+            ..RoleSyntax::default()
         });
     }
     for name in directives::rst_domain::ROLES {
         roles.push(RoleSyntax {
             name: (*name).to_owned(),
+            ..RoleSyntax::default()
         });
     }
+    describe(&mut directives, &mut roles);
     Syntax { directives, roles }
+}
+
+/// Fills the descriptions of `directives`, their options and `roles`
+/// (see [`descriptions`]); a `std:` prefix reads as the name without it.
+fn describe(directives: &mut [DirectiveSyntax], roles: &mut [RoleSyntax]) {
+    fn base(name: &str) -> &str {
+        name.strip_prefix("std:").unwrap_or(name)
+    }
+    for d in directives {
+        let name = base(&d.name).to_owned();
+        d.description = descriptions::directive(&name).map(str::to_owned);
+        for (option, spec) in &mut d.options {
+            spec.description = descriptions::option(&name, option).map(str::to_owned);
+        }
+    }
+    for r in roles {
+        r.description = descriptions::role(base(&r.name)).map(str::to_owned);
+    }
 }
 
 /// A warning about a directive or role.
