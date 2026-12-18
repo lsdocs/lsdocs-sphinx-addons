@@ -51,3 +51,6 @@ shows them. `nur ci` runs what CI runs: run it before committing. Tools:
 
 README.md says what it holds and lists its known limitations and TODO;
 keep them current.
+
+`crates/sphinx-addons` also builds the `lsdocs-sphinx-addons` executable
+(`src/bin`; `pyproject.toml` is its PyPI package).
