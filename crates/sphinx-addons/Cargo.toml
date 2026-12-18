@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# The wheel's pyproject.toml (PyPI's lsdocs-sphinx-addons) stays out of the crate.
+exclude = ["pyproject.toml"]
 
 [lints]
 workspace = true
@@ -20,3 +22,8 @@ serde_json.workspace = true
 lsdocs-parser-markdown.workspace = true
 lsdocs-parser-rst.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+# `cargo binstall lsdocs-sphinx-addons` installs the `lsdocs-sphinx-addons`
+# executable from the `lsdocs-sphinx-addons/v<version>` release (tag.yml).
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/{ name }/v{ version }/{ name }-{ target }{ archive-suffix }"
