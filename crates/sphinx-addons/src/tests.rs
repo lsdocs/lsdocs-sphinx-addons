@@ -1854,3 +1854,29 @@ async fn highlight_language_reaches_pages_with_only_code() {
         json!([{"type": "code_block", "language": "rust", "value": "fn main() {}\n"}])
     );
 }
+
+/// Every directive and role the plugin declares, and every option of each
+/// directive, has a description for editors' completion menus and hover.
+#[test]
+fn declarations_have_descriptions() {
+    let setup = lsdocs_plugin_sdk::testing::setup(&plugin(), InitializeParams::default());
+    let defines = plugin().capabilities_for(&setup).defines;
+    let described = |d: &Option<String>| d.as_deref().is_some_and(|d| !d.trim().is_empty());
+    let mut missing = Vec::new();
+    for d in &defines.directives {
+        if !described(&d.syntax.description) {
+            missing.push(format!("directive {}", d.syntax.name));
+        }
+        for (name, option) in &d.syntax.options {
+            if !described(&option.description) {
+                missing.push(format!("option {}:{name}", d.syntax.name));
+            }
+        }
+    }
+    for r in &defines.roles {
+        if !described(&r.syntax.description) {
+            missing.push(format!("role {}", r.syntax.name));
+        }
+    }
+    assert!(missing.is_empty(), "no description: {}", missing.join(", "));
+}
