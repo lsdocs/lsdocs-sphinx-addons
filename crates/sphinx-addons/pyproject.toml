@@ -8,6 +8,7 @@ build-backend = "maturin"
 [project]
 name = "lsdocs-sphinx-addons"
 description = "The lsdocs plugin for the directives and roles Sphinx adds, as an executable."
+readme = "README.md"
 license = "Apache-2.0 OR MIT"
 requires-python = ">=3.11"
 dynamic = ["version"]
