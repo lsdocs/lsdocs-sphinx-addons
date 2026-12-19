@@ -79,10 +79,12 @@ protocol version.
 - Cross-references are resolved by `transform-links` (against the
   `link-targets` collection, which this plugin writes for documents,
   labels, the standard domain's objects and the reStructuredText
-  domain's): without it in the config, they stay pending references and
-  the host reports them. `std:label` entries are named by anchor id;
-  labels written with other case or spaces are found through the
-  parsers' label object targets, which `transform-links` writes.
+  domain's, and the `link-roles` collection, to which it publishes the
+  reStructuredText domain's roles `rst:dir` and `rst:role`): without it
+  in the config, they stay pending references and the host reports
+  them. `std:label` entries are named by anchor id; labels written
+  with other case or spaces are found through the parsers' label
+  object targets, which `transform-links` writes.
 - reStructuredText domain: as in the standard domain, references to an
   object described twice go to the first description, and ids drop
   characters outside ASCII.

@@ -1594,6 +1594,30 @@ const DIRECTIVE_NAMES: &[&str] = &[
     "rst:role",
 ];
 
+/// The `rst` roles go to `link-roles`, once per project, with the
+/// object types `rst` directives write to `link-targets`.
+#[tokio::test]
+async fn writes_rst_link_roles() {
+    let setup = lsdocs_plugin_sdk::testing::setup(&plugin(), InitializeParams::default());
+    let ctx = lsdocs_plugin_sdk::testing::context(&setup);
+    let run = run(&plugin(), &ctx, vec![Document::new("index.md")])
+        .await
+        .unwrap();
+    let roles: Vec<Value> = run
+        .entries("link-roles")
+        .into_iter()
+        .map(|e| e.value)
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            json!({"domain": "rst", "role": "dir",
+                   "kinds": ["directive", "directive:option"], "domains": ["rst"]}),
+            json!({"domain": "rst", "role": "role", "kinds": ["role"], "domains": ["rst"]}),
+        ]
+    );
+}
+
 /// The declarations, as written down in the PR description.
 /// `collect` and `titles` run late in `generate` (after other plugins'
 /// generators, so they collect their pages), `site` after them, and
@@ -1642,6 +1666,15 @@ fn declares_hooks() {
             "priority": {"optional": "integer"}
         }}),
     );
+    let link_roles = collection(
+        "link-roles",
+        json!({"record": {
+            "domain": "string",
+            "role": "string",
+            "kinds": {"list": "string"},
+            "domains": {"list": "string"}
+        }}),
+    );
     let pages = collection("sphinx-addons-pages", json!("any"));
     let titles = collection(
         "sphinx-addons-titles",
@@ -1678,7 +1711,7 @@ fn declares_hooks() {
                 "stage": "generate",
                 "priority": 800,
                 "reads": [pages, titles],
-                "writes": [site, link_targets, {"documents": {}}]
+                "writes": [site, link_targets, link_roles, {"documents": {}}]
             },
             {
                 "id": "apply",
