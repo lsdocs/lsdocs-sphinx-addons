@@ -28,7 +28,10 @@
 //!   titled by its `title`);
 //! - `site` (project): joins both into `sphinx-addons-site` and generates
 //!   the index page, `genindex.md` (and its `std:doc` and `std:label`
-//!   link targets, `genindex`);
+//!   link targets, `genindex`); it also writes the reStructuredText
+//!   domain's roles to `link-roles`, which `transform-links` resolves
+//!   them with: `rst:dir` takes `directive` and `directive:option`
+//!   targets, `rst:role` takes `role` targets;
 //! - `apply` (document): expands the directives, sets `nav_children` from
 //!   toctrees, resolves toctrees and todo lists with the site, and turns
 //!   roles into what they stand for.
@@ -180,6 +183,33 @@ const SITE: Collection<Value> = Collection::new("sphinx-addons-site");
 /// standard domain its roles name (`std:term`, `std:cmdoption`, ...).
 pub(crate) const LINK_TARGETS: Collection<LinkTargetEntry> = Collection::new("link-targets");
 
+/// The `link-roles` collection `transform-links` defines: the roles of a
+/// domain and the object types (`link-targets` `kind`s) each takes. This
+/// plugin writes the reStructuredText domain's ([`RST_ROLES`]).
+pub(crate) const LINK_ROLES: Collection<LinkRoleEntry> = Collection::new("link-roles");
+
+/// An entry of [`LINK_ROLES`], with the shape `transform-links` reads:
+/// one role of one domain.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Shape)]
+pub(crate) struct LinkRoleEntry {
+    /// The domain the role is written with: `rst`.
+    pub domain: String,
+    /// The role without its domain: `dir`.
+    pub role: String,
+    /// The object types (entry `kind`s) it takes; empty takes any.
+    pub kinds: Vec<String>,
+    /// The domains it searches, in order.
+    pub domains: Vec<String>,
+}
+
+/// The reStructuredText domain's roles and the object types of the
+/// `link-targets` entries each takes (those the domain's directives
+/// write).
+const RST_ROLES: [(&str, &[&str]); 2] = [
+    ("dir", &["directive", "directive:option"]),
+    ("role", &["role"]),
+];
+
 /// An entry of [`LINK_TARGETS`], with the shape `transform-links` reads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Shape)]
 pub(crate) struct LinkTargetEntry {
@@ -286,13 +316,15 @@ pub fn plugin() -> Plugin {
         .hook(
             // At 800, after `collect` and `titles`, whose collections it
             // reads. It writes the index page's link targets and generates
-            // the index page, which every later stage's hooks see.
+            // the index page, which every later stage's hooks see, and
+            // writes the `rst` roles to `link-roles`.
             Hook::project("site", Stage::Generate)
                 .priority(800)
                 .reads(&PAGES)
                 .reads(&TITLES)
                 .writes(&SITE)
                 .writes(&LINK_TARGETS)
+                .writes(&LINK_ROLES)
                 .writes_documents(),
             BuildSite,
         )
@@ -888,6 +920,17 @@ impl RunProject for BuildSite {
                 let page = roles::collect(&document, &directives::Notes::default(), &options);
                 site.insert(source.clone(), page);
             }
+        }
+        for (role, kinds) in RST_ROLES {
+            out.add(
+                &LINK_ROLES,
+                LinkRoleEntry {
+                    domain: "rst".to_owned(),
+                    role: role.to_owned(),
+                    kinds: kinds.iter().map(|k| (*k).to_owned()).collect(),
+                    domains: vec!["rst".to_owned()],
+                },
+            )?;
         }
         let site = Value::Object(site);
         if let Some(index) = roles::genindex(&site) {
