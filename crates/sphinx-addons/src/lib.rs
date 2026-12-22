@@ -10,8 +10,9 @@
 //! into core nodes (and a few custom ones renderers style), and its
 //! cross-reference roles into `pending_reference` nodes, which
 //! `transform-links` resolves against the `link-targets` collection. Its
-//! hooks, `collect`, `titles` and `site` in stage `generate` (late, after
-//! other plugins' generators) and `apply` early in stage `edit`:
+//! hooks, `collect`, `titles` and `site` late in stage `draft` (after the
+//! hooks that bring content in, such as apidoc's doc comments) and `apply`
+//! early in stage `edit`:
 //!
 //! - `collect` (document): expands a copy of each document with the
 //!   plugin's nodes and records what other documents need from it
@@ -291,10 +292,10 @@ pub fn plugin() -> Plugin {
             // roles or a node kind it collects; a document with none of
             // them has nothing to record but its title, which `titles`
             // records. Writes the labels and standard objects the document
-            // defines to `link-targets`. In `generate`, late (700): after
-            // other plugins' generators (apidoc's at 500), so their pages
-            // are collected too.
-            reads_syntax(Hook::document("collect", Stage::Generate).priority(Priority::LATE))
+            // defines to `link-targets`. In `draft`, late (700): after the
+            // hooks that bring content in (apidoc's doc comments at 500,
+            // extras' tab sets at 600), so it is collected too.
+            reads_syntax(Hook::document("collect", Stage::Draft).priority(Priority::LATE))
                 .reads_nodes(TREE_KINDS)
                 .reads_metadata(&["title"])
                 .writes(&PAGES)
@@ -304,9 +305,8 @@ pub fn plugin() -> Plugin {
         .hook(
             // Reads no node kind, so it is sent every document: the site's
             // documents, for `doc` and `toctree`, which it writes to
-            // `link-targets` (`std:doc`). With `collect`, late in
-            // `generate`, so generated pages are listed.
-            Hook::document("titles", Stage::Generate)
+            // `link-targets` (`std:doc`). With `collect`, late in `draft`.
+            Hook::document("titles", Stage::Draft)
                 .priority(Priority::LATE)
                 .reads_metadata(&["title"])
                 .writes(&TITLES)
@@ -316,9 +316,10 @@ pub fn plugin() -> Plugin {
         .hook(
             // At 800, after `collect` and `titles`, whose collections it
             // reads. It writes the index page's link targets and generates
-            // the index page, which every later stage's hooks see, and
+            // the index page, a late page (it is built from everything
+            // the others hold), which every later stage's hooks see, and
             // writes the `rst` roles to `link-roles`.
-            Hook::project("site", Stage::Generate)
+            Hook::project("site", Stage::Draft)
                 .priority(800)
                 .reads(&PAGES)
                 .reads(&TITLES)
@@ -338,7 +339,7 @@ pub fn plugin() -> Plugin {
             // inserts are not known. Its cross-reference roles become
             // `pending_reference` nodes, which `transform-links` resolves
             // against `link-targets`. In `edit`, after `site` (in
-            // `generate`), whose collection it reads; early (300), before
+            // `draft`), whose collection it reads; early (300), before
             // the hooks that read what it writes (transform-links). It
             // reads `nav_children` to keep a page's own value, and sets it
             // from toctrees.
