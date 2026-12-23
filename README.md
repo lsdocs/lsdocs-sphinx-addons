@@ -65,14 +65,15 @@ protocol version.
   of the todos can hold any node kind. It runs early in `edit`
   (priority 300), before the hooks that read what it writes.
 - `collect`, `titles` (both at priority 700) and `site` (800) run in the
-  `generate` stage: after other plugins' generators at a lower priority
-  (apidoc's at 500), so their pages are collected and in `genindex.md`.
-  A page generated later (at a higher priority, or in a later stage) is
-  not. `collect` sees pages before any `draft` or `edit` hook: a
-  `todolist` copies a todo's content before a `draft` or `edit` hook
-  that rewrites nodes inside it (#25; extras' buttons are expanded
-  before, in `generate` at 600), and titles and section trees take
-  heading text before such hooks rewrite it (#26).
+  `draft` stage: after every generated page, and after the hooks that
+  bring content in at a lower priority (apidoc's doc comments at 500,
+  extras' tab sets and buttons at 600), so all of it is collected and in
+  `genindex.md`. What a later hook adds is not. `collect` sees pages
+  before any `edit` hook: a `todolist` copies a todo's content before an
+  `edit` hook that rewrites nodes inside it (#25), and titles and section
+  trees take heading text before such hooks rewrite it (#26).
+- `genindex.md` is a late page, generated in `draft` at 800: a hook in
+  `generate`, or earlier in `draft`, does not see it.
 - The collections `sphinx-addons-pages`, `sphinx-addons-titles` and
   `sphinx-addons-site` are global to the project, so two configured
   instances of the plugin both write them.

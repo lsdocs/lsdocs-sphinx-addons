@@ -1619,9 +1619,9 @@ async fn writes_rst_link_roles() {
 }
 
 /// The declarations, as written down in the PR description.
-/// `collect` and `titles` run late in `generate` (after other plugins'
-/// generators, so they collect their pages), `site` after them, and
-/// `apply` early in `edit`.
+/// `collect` and `titles` run late in `draft` (after the hooks that bring
+/// content in, so they collect it), `site` after them, and `apply` early
+/// in `edit`.
 #[test]
 fn pipeline_priorities() {
     let setup = lsdocs_plugin_sdk::testing::setup(&plugin(), InitializeParams::default());
@@ -1630,7 +1630,7 @@ fn pipeline_priorities() {
     let (collect, titles, site, apply) =
         (hook("collect"), hook("titles"), hook("site"), hook("apply"));
     for h in [collect, titles, site] {
-        assert_eq!(h.stage, Stage::Generate, "{}", h.id);
+        assert_eq!(h.stage, Stage::Draft, "{}", h.id);
     }
     assert!(collect.priority > Priority::NORMAL);
     assert!(collect.priority < site.priority && titles.priority < site.priority);
@@ -1688,7 +1688,7 @@ fn declares_hooks() {
             {
                 "id": "collect",
                 "scope": "document",
-                "stage": "generate",
+                "stage": "draft",
                 "priority": 700,
                 "reads": reads(&[
                     &syntax_items,
@@ -1700,7 +1700,7 @@ fn declares_hooks() {
             {
                 "id": "titles",
                 "scope": "document",
-                "stage": "generate",
+                "stage": "draft",
                 "priority": 700,
                 "reads": [{"metadata": "title"}],
                 "writes": [titles, link_targets]
@@ -1708,7 +1708,7 @@ fn declares_hooks() {
             {
                 "id": "site",
                 "scope": "project",
-                "stage": "generate",
+                "stage": "draft",
                 "priority": 800,
                 "reads": [pages, titles],
                 "writes": [site, link_targets, link_roles, {"documents": {}}]
