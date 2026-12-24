@@ -10,10 +10,12 @@
 //! into core nodes (and a few custom ones renderers style), and its
 //! cross-reference roles into `pending_reference` nodes, which
 //! `transform-links` resolves against the `link-targets` collection. Its
-//! hooks, `collect`, `titles` and `site` late in stage `draft` (after the
+//! hooks, `only` in stage `generate` (before the hooks that collect what
+//! pages hold), `collect`, `titles` and `site` late in stage `draft` (after the
 //! hooks that bring content in, such as apidoc's doc comments) and `apply`
 //! early in stage `edit`:
 //!
+//! - `only` (document): replaces each `only` by its content, or by nothing.
 //! - `collect` (document): expands a copy of each document with the
 //!   plugin's nodes and records what other documents need from it
 //!   (anchors, terms, toctrees, index entries, ...) in the collection
@@ -288,6 +290,18 @@ pub fn plugin() -> Plugin {
         .settings(lsdocs_plugin_sdk::config::settings_toml_as::<Options>)
         .defines(|_| defines())
         .hook(
+            // Sent the documents with an `only`. Writes every node kind:
+            // what it holds may be any. In `generate` at 600: after the
+            // generators (500), so their pages are settled too, and before
+            // the hooks that collect what pages hold (700, apidoc's among
+            // them), so they don't collect what the output leaves out.
+            Hook::document("only", Stage::Generate)
+                .priority(600)
+                .reads_directive("only")
+                .writes_all_nodes(),
+            Only,
+        )
+        .hook(
             // Sent the documents with one of the plugin's directives or
             // roles or a node kind it collects; a document with none of
             // them has nothing to record but its title, which `titles`
@@ -406,6 +420,10 @@ fn defines() -> Defines {
 struct Title {
     title: Option<String>,
 }
+
+/// The `only` hook.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Only;
 
 /// The `collect` hook.
 #[derive(Debug, Clone, Copy, Default)]
@@ -846,6 +864,21 @@ fn expand(
     let mut cx = directives::Expand::new(options, &document.source, ctx.project());
     cx.document(document);
     (cx.notes, cx.diagnostics)
+}
+
+impl RewriteDocument for Only {
+    async fn run(
+        &self,
+        document: &mut Document,
+        out: &mut DocumentOutput<Rewrite>,
+        ctx: &Context,
+    ) -> PluginResult<()> {
+        let options = Options::read(ctx.settings())?;
+        for diagnostic in directives::settle_only(&mut document.children, &options) {
+            out.diagnostic(diagnostic);
+        }
+        Ok(())
+    }
 }
 
 impl InspectDocument for Collect {
