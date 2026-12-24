@@ -387,6 +387,30 @@ async fn todos_only_and_authors() {
     assert_eq!(out[0].0.children, []);
 }
 
+/// The spans of a to-do are of the page it is written on, so in a list on
+/// another page its nodes are at the list.
+#[tokio::test]
+async fn listed_todos_are_at_their_list() {
+    let out = build(
+        &[
+            ("a.md", "Some text first.\n\n```{todo}\nSee *this*.\n```\n"),
+            ("b.md", "```{todolist}\n```\n"),
+        ],
+        json!({"todo_include_todos": true}),
+    )
+    .await;
+    let list = out[1].0.children[0].span().unwrap();
+    assert_eq!((list.start, list.source), (0, None));
+    let mut seen = 0;
+    for node in out[1].0.children.iter().flat_map(|n| n.descendants()) {
+        if let Some(span) = node.span() {
+            assert_eq!(span, list, "{node:?}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 3, "{:#?}", out[1].0);
+}
+
 #[tokio::test]
 async fn glossary_terms_and_references() {
     let options = json!({"numfig": true});

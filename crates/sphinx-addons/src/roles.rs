@@ -8,6 +8,7 @@ use lsdocs_plugin_sdk::doctree::{
     Custom, Document, Emphasis, Figure, InlineCode, Link, LinkTarget, List, ListItem, Node,
     Paragraph, Span, Strong, Text, plain_text, text,
 };
+use lsdocs_plugin_sdk::fragment::pin_spans;
 use lsdocs_plugin_sdk::protocol::Diagnostic;
 use lsdocs_plugin_sdk::relative_path;
 use serde_json::{Value, json};
@@ -1141,10 +1142,11 @@ impl<'a> Site<'a> {
         let mut out = Vec::new();
         for (doc, page) in &self.pages {
             for todo in page["todos"].as_array().into_iter().flatten() {
-                let children: Vec<Node> =
+                let mut body: Vec<Node> =
                     serde_json::from_value(todo["children"].clone()).unwrap_or_default();
+                // Their spans are of the page they are written on.
+                pin_spans(&mut body, span);
                 let anchor = todo["anchor"].as_str().unwrap_or_default();
-                let mut body = children;
                 body.push(Node::Paragraph(Paragraph {
                     span,
                     children: vec![
