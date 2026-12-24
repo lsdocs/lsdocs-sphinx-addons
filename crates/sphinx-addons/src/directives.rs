@@ -337,17 +337,14 @@ impl<'a> Expand<'a> {
                     admonition("todo", "Todo".into(), children, d.span),
                 ]
             }
-            "only" => match tags::evaluate(&d.argument, &self.tags()) {
-                Ok(true) => children,
-                Ok(false) => Vec::new(),
-                Err(e) => {
-                    self.warn(
-                        d.span,
-                        format!("invalid \"only\" expression {:?}: {e}", d.argument),
-                    );
+            // What came in after `settle_only`, in a doc comment say.
+            "only" => {
+                if only(&d.argument, d.span, self.options, &mut self.diagnostics) {
+                    children
+                } else {
                     Vec::new()
                 }
-            },
+            }
             "centered" => vec![custom(
                 "centered",
                 vec![paragraph(
@@ -420,16 +417,6 @@ impl<'a> Expand<'a> {
             // "tabularcolumns": for LaTeX only.
             _ => Vec::new(),
         }
-    }
-
-    /// Tags `only` tests.
-    fn tags(&self) -> Vec<String> {
-        let mut tags: Vec<String> = ["html", "format_html", "builder_html"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        tags.extend(self.options.tags.iter().cloned());
-        tags
     }
 
     /// `text` dedented: by `n` columns, or (for an empty `n`) by the
@@ -992,6 +979,55 @@ pub(crate) fn glob(pattern: &str, name: &str) -> bool {
     let p: Vec<char> = pattern.chars().collect();
     let n: Vec<char> = name.chars().collect();
     go(&p, &n)
+}
+
+/// Whether the tag expression `argument` of the `only` at `span` is true;
+/// an invalid one is a warning, and false.
+fn only(
+    argument: &str,
+    span: Option<Span>,
+    options: &Options,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> bool {
+    let mut tags: Vec<String> = ["html", "format_html", "builder_html"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    tags.extend(options.tags.iter().cloned());
+    tags::evaluate(argument, &tags).unwrap_or_else(|e| {
+        diagnostics.push(warning(
+            span,
+            format!("invalid \"only\" expression {argument:?}: {e}"),
+        ));
+        false
+    })
+}
+
+/// Replaces each `only` in `nodes`, however deep, by its content if its
+/// expression is true, else by nothing. Returns the invalid ones'
+/// warnings.
+pub(crate) fn settle_only(nodes: &mut Vec<Node>, options: &Options) -> Vec<Diagnostic> {
+    fn settle(nodes: &mut Vec<Node>, options: &Options, diagnostics: &mut Vec<Diagnostic>) {
+        for mut node in std::mem::take(nodes) {
+            if let Node::Directive(d) = &mut node
+                && d.name == "only"
+            {
+                let argument = d.argument.as_deref().unwrap_or_default();
+                if only(argument, d.span, options, diagnostics) {
+                    settle(&mut d.children, options, diagnostics);
+                    nodes.append(&mut d.children);
+                }
+                continue;
+            }
+            if let Some(children) = node.children_mut() {
+                settle(children, options, diagnostics);
+            }
+            nodes.push(node);
+        }
+    }
+    let mut diagnostics = Vec::new();
+    settle(nodes, options, &mut diagnostics);
+    diagnostics
 }
 
 /// Tag expressions for `only`.

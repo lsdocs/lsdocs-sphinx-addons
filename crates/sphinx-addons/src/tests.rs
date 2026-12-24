@@ -2,12 +2,14 @@
 
 use lsdocs_plugin_sdk::Priority;
 use lsdocs_plugin_sdk::doctree::{Document, Link, Node, plain_text};
-use lsdocs_plugin_sdk::protocol::{Diagnostic, InitializeParams, ProjectInfo, Stage};
+use lsdocs_plugin_sdk::protocol::{
+    Diagnostic, DirectiveSyntax, InitializeParams, ProjectInfo, Stage,
+};
 use lsdocs_plugin_sdk::relative_path;
 use lsdocs_plugin_sdk::testing::{context_with_parsers, run};
 use serde_json::{Value, json};
 
-use super::{LinkTargetEntry, Options, plugin, syntax};
+use super::{LinkTargetEntry, Options, directives, plugin, syntax};
 
 /// Parses `files` (by extension, with the plugin's syntax) and runs the
 /// plugin over them.
@@ -294,6 +296,43 @@ async fn literalinclude_reads_files() {
         .copied()
         .collect::<Vec<_>>()
     );
+}
+
+/// `only` is settled on its own, before the hooks that read what a page
+/// holds: another plugin's directives in it stay or go with it.
+#[tokio::test]
+async fn only_leaves_its_content_to_the_other_plugins() {
+    let mut syntax = syntax();
+    syntax.directives.push(DirectiveSyntax {
+        name: "py:function".into(),
+        required_arguments: 1,
+        ..DirectiveSyntax::default()
+    });
+    let page = "`````{only} html\n```{py:function} shown\n```\n````{only} not draft\n```{py:function} hidden\n```\n````\n`````\n\n\
+                > ```{only} not html\n> Hidden.\n> ```\n> Kept.\n\n```{only} html and\nBroken.\n```\n";
+    let (mut document, diagnostics) =
+        lsdocs_parser_markdown::myst::parse_with_syntax("a.md", page, &syntax);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let options = Options {
+        tags: vec!["draft".into()],
+        ..Options::default()
+    };
+    let diagnostics = directives::settle_only(&mut document.children, &options);
+    let names: Vec<_> = document
+        .descendants()
+        .filter_map(|n| match n {
+            Node::Directive(d) => Some((d.name.as_str(), d.argument.as_deref())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, [("py:function", Some("shown"))]);
+    assert_eq!(plain_text(&document.children).trim(), "Kept.");
+    let messages: Vec<_> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        ["invalid \"only\" expression \"html and\": unexpected end"]
+    );
+    assert!(diagnostics[0].span.is_some());
 }
 
 #[tokio::test]
@@ -1685,6 +1724,14 @@ fn declares_hooks() {
     assert_eq!(
         serde_json::to_value(&capabilities.hooks).unwrap(),
         json!([
+            {
+                "id": "only",
+                "scope": "document",
+                "stage": "generate",
+                "priority": 600,
+                "reads": [{"directive": "only"}],
+                "writes": [{"node": "*"}]
+            },
             {
                 "id": "collect",
                 "scope": "document",
