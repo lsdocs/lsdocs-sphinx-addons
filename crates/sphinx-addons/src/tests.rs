@@ -411,6 +411,95 @@ async fn listed_todos_are_at_their_list() {
     assert!(seen > 3, "{:#?}", out[1].0);
 }
 
+/// What a listed to-do says means what it does on its own page.
+#[tokio::test]
+async fn listed_todos_are_resolved() {
+    let todo = "(lab)=\n# A\n\n````{todo}\n\
+        {ref}`lab`, {doc}`other`, {kbd}`Ctrl`, {download}`f.txt`, {eq}`none`,\n\
+        [page](other.md#x), [here](#lab), [web](https://x.y/a#b), [list](../b.md#c), ![P](p.png?v=1)\n\n\
+        (inner)=\nInner.\n\n\
+        ```{todolist}\n```\n````\n";
+    let run = |list: &'static str| async move {
+        let files = [
+            ("sub/a.md", todo),
+            ("sub/other.md", "# O\n"),
+            (list, "```{todolist}\n```\n"),
+        ];
+        let (mut documents, targets) =
+            unresolved(&files, &[], json!({"todo_include_todos": true}), None).await;
+        let (mut document, _) = documents.remove(2);
+        resolve(&mut document.children, &targets, list);
+        document
+    };
+    let urls = |document: &Document| -> Vec<String> {
+        document
+            .descendants()
+            .filter_map(|n| match n {
+                Node::Link(l) => Some(l.url.clone()),
+                Node::Image(i) => Some(i.url.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let expected = |sub: &str, b: &str| {
+        [
+            &format!("{sub}a.md#lab"),
+            &format!("{sub}other.md"),
+            &format!("{sub}f.txt"),
+            &format!("{sub}other.md#x"),
+            &format!("{sub}a.md#lab"),
+            "https://x.y/a#b",
+            b,
+            &format!("{sub}p.png?v=1"),
+            &format!("{sub}a.md#todo-1"),
+        ]
+        .map(str::to_owned)
+    };
+    let list = run("b.md").await;
+    assert_eq!(urls(&list), expected("sub/", "#c"));
+    let kinds: Vec<_> = list.descendants().map(Node::kind).collect();
+    // Its anchors are on its page, and it does not list itself.
+    assert!(kinds.iter().all(|k| k != "anchor"), "{kinds:?}");
+    assert_eq!(kinds.iter().filter(|k| *k == "admonition").count(), 1);
+    let customs = |document: &Document| -> Vec<String> {
+        let customs = document.descendants().filter_map(|n| match n {
+            Node::Custom(c) => Some(c.kind.clone()),
+            _ => None,
+        });
+        customs.collect()
+    };
+    assert_eq!(customs(&list), ["kbd"]);
+    let list = run("z/y/b.md").await;
+    assert_eq!(urls(&list), expected("../../sub/", "../../b.md#c"));
+}
+
+/// A problem in a to-do is reported where it is written, not at each list.
+#[tokio::test]
+async fn problems_in_todos_are_reported_once() {
+    let out = build(
+        &[
+            (
+                "a.md",
+                "```{todo}\nSee {eq}`none` and {ref}`nowhere`.\n```\n",
+            ),
+            ("b.md", "```{todolist}\n```\n"),
+        ],
+        json!({"todo_include_todos": true}),
+    )
+    .await;
+    assert_eq!(out[0].1.len(), 1, "{:?}", out[0].1);
+    assert!(out[1].1.is_empty(), "{:?}", out[1].1);
+    let optional = |d: &Document| -> Vec<bool> {
+        let references = d.descendants().filter_map(|n| match n {
+            Node::PendingReference(r) => Some(r.optional),
+            _ => None,
+        });
+        references.collect()
+    };
+    assert_eq!(optional(&out[0].0), [false]);
+    assert_eq!(optional(&out[1].0), [true]);
+}
+
 #[tokio::test]
 async fn glossary_terms_and_references() {
     let options = json!({"numfig": true});

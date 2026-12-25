@@ -70,7 +70,8 @@ protocol version.
   extras' tab sets and buttons at 600), so all of it is collected and in
   `genindex.md`. What a later hook adds is not. `collect` sees pages
   before any `edit` hook: a `todolist` copies a todo's content before an
-  `edit` hook that rewrites nodes inside it (#25), and titles and section
+  `edit` hook that rewrites nodes inside it (#25; roles of this plugin
+  and links are resolved in the copy, links in raw HTML are not), and titles and section
   trees take heading text before such hooks rewrite it (#26).
 - `genindex.md` is a late page, generated in `draft` at 800: a hook in
   `generate`, or earlier in `draft`, does not see it.
