@@ -1729,7 +1729,7 @@ fn pending(
         target: target.to_owned(),
         scope,
         explicit,
-        attrs: Default::default(),
         children,
+        ..Default::default()
     })
 }

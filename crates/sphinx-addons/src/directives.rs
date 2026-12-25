@@ -487,6 +487,7 @@ impl<'a> Expand<'a> {
             language,
             info: (!info.is_empty()).then(|| info.join(" ")),
             value: value.trim_end_matches('\n').to_owned(),
+            ..CodeBlock::default()
         });
         let id = d.option("name").map(lsdocs_rst::make_id);
         match d.option("caption").filter(|c| !c.is_empty()) {
