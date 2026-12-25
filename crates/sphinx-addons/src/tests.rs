@@ -473,6 +473,37 @@ async fn listed_todos_are_resolved() {
     assert_eq!(urls(&list), expected("../../sub/", "../../b.md#c"));
 }
 
+#[test]
+fn moved_urls_lead_to_the_same_place() {
+    for (url, from, to, expected) in [
+        // Directories.
+        ("./", "sub/a.md", "sub/b.md", "./"),
+        ("./", "a.md", "b.md", "./"),
+        ("../guide/", "sub/a.md", "guide/c.md", "./"),
+        ("../guide", "sub/a.md", "guide/b.md", "../guide"),
+        ("../", "sub/a.md", "b.md", "./"),
+        ("..", "sub/a.md", "b.md", "./"),
+        ("../", "sub/a.md", "z/b.md", "../"),
+        ("../../", "x/y/a.md", "x/y/z/b.md", "../../../"),
+        ("img/", "sub/a.md", "b.md", "sub/img/"),
+        // Above the source directory.
+        ("../README.md", "a.md", "dev/b.md", "../../README.md"),
+        ("../../x/y.md#z", "dev/a.md", "b.md", "../x/y.md#z"),
+        // Names with characters that mean something in a URL.
+        ("p.png", "c#/a.md", "b.md", "c%23/p.png"),
+        ("p%20q.png", "100%/a.md", "b.md", "100%25/p%20q.png"),
+        ("p.png", "c#/a.md", "c#/d/b.md", "../p.png"),
+        ("#x", "c?/a.md", "b.md", "c%3F/a.md#x"),
+        ("#x", "sub/a.md", "sub/b.md", "a.md#x"),
+        // Not relative.
+        ("/p.png", "sub/a.md", "b.md", "/p.png"),
+        ("mailto:me@x.y", "sub/a.md", "b.md", "mailto:me@x.y"),
+    ] {
+        let moved = crate::roles::move_url(url, from, to);
+        assert_eq!(moved, expected, "{url} from {from} to {to}");
+    }
+}
+
 /// A problem in a to-do is reported where it is written, not at each list.
 #[tokio::test]
 async fn problems_in_todos_are_reported_once() {

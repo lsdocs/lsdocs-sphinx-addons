@@ -1145,7 +1145,7 @@ impl<'a> Site<'a> {
             for todo in page["todos"].as_array().into_iter().flatten() {
                 let body: Vec<Node> =
                     serde_json::from_value(todo["children"].clone()).unwrap_or_default();
-                // Resolved as on its own page, which reports its problems.
+                // Resolved as on its own page, which reports the problems.
                 let mut body = self.nodes(without_todolists(body), doc, &mut Vec::new());
                 move_copy(&mut body, doc, source);
                 // Their spans are of the page they are written on.
@@ -1185,8 +1185,8 @@ fn without_todolists(mut nodes: Vec<Node>) -> Vec<Node> {
 
 /// Makes `nodes`, resolved as part of the document `from`, a copy to show
 /// in the document `to`: its links lead where they do in `from`, it defines
-/// nothing a reference could mean (`from` does), and a reference in it
-/// without a target is not reported (it is in `from`).
+/// nothing a reference could mean (`from` does), and a pending reference in
+/// it without a target is not reported (it is in `from`).
 fn move_copy(nodes: &mut Vec<Node>, from: &str, to: &str) {
     nodes.retain(|n| !matches!(n, Node::Anchor(_) | Node::ObjectTarget(_)));
     for node in nodes {
@@ -1220,26 +1220,66 @@ fn move_copy(nodes: &mut Vec<Node>, from: &str, to: &str) {
 }
 
 /// `url`, written in the document `from`, as written in `to`.
-fn move_url(url: &str, from: &str, to: &str) -> String {
-    if from == to || url.starts_with('/') {
+pub(crate) fn move_url(url: &str, from: &str, to: &str) -> String {
+    let (from_dir, from_name) = from.rsplit_once('/').unwrap_or(("", from));
+    let to_dir = to.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let target = resolve_url(url, from);
+    if from == to || url.starts_with('/') || target == UrlTarget::External {
         return url.to_owned();
     }
-    let UrlTarget::Internal { path, .. } = resolve_url(url, from) else {
-        return url.to_owned();
-    };
     let (written, rest) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
-    let path = match path {
-        None => from.to_owned(),
-        Some(_) => {
-            let slash = if written.ends_with('/') { "/" } else { "" };
-            absolute(from, written) + slash
-        }
-    };
-    if path == to && rest.starts_with('#') {
-        rest.to_owned()
-    } else {
-        relative_path(to, &path) + rest
+    if rest.starts_with('#')
+        && matches!(&target, UrlTarget::Internal { path: Some(path), .. } if path == to)
+    {
+        return rest.to_owned();
     }
+    if from_dir == to_dir && !written.is_empty() {
+        return url.to_owned();
+    }
+    // Paths of documents are not URLs yet, `written` is.
+    let segments = |dir: &str| -> Vec<String> {
+        let names = dir.split('/').filter(|name| !name.is_empty());
+        names.map(url_segment).collect()
+    };
+    let name = url_segment(from_name);
+    let written = if written.is_empty() { &name } else { written };
+    // From the source directory; above it, it starts with `..`.
+    let mut path = segments(from_dir);
+    for part in written.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if path.last().is_some_and(|last| last != "..") => {
+                path.pop();
+            }
+            part => path.push(part.to_owned()),
+        }
+    }
+    let base = segments(to_dir);
+    let is_dir = matches!(written.rsplit('/').next(), Some("" | "." | ".."));
+    // A file's own name is always written.
+    let dirs = if is_dir {
+        path.len()
+    } else {
+        path.len().saturating_sub(1)
+    };
+    let common = base
+        .iter()
+        .zip(&path[..dirs])
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut out = "../".repeat(base.len() - common) + &path[common..].join("/");
+    if is_dir && !out.ends_with('/') {
+        out.push_str(if out.is_empty() { "./" } else { "/" });
+    }
+    out + rest
+}
+
+/// The name of a file or directory in a URL: the characters that would end
+/// the path or start an escape, escaped.
+fn url_segment(name: &str) -> String {
+    name.replace('%', "%25")
+        .replace('#', "%23")
+        .replace('?', "%3F")
 }
 
 /// A toctree, resolved: the documents it names and how deep `:numbered:`
