@@ -411,6 +411,126 @@ async fn listed_todos_are_at_their_list() {
     assert!(seen > 3, "{:#?}", out[1].0);
 }
 
+/// What a listed to-do says means what it does on its own page.
+#[tokio::test]
+async fn listed_todos_are_resolved() {
+    let todo = "(lab)=\n# A\n\n````{todo}\n\
+        {ref}`lab`, {doc}`other`, {kbd}`Ctrl`, {download}`f.txt`, {eq}`none`,\n\
+        [page](other.md#x), [here](#lab), [web](https://x.y/a#b), [list](../b.md#c), ![P](p.png?v=1)\n\n\
+        (inner)=\nInner.\n\n\
+        ```{todolist}\n```\n````\n";
+    let run = |list: &'static str| async move {
+        let files = [
+            ("sub/a.md", todo),
+            ("sub/other.md", "# O\n"),
+            (list, "```{todolist}\n```\n"),
+        ];
+        let (mut documents, targets) =
+            unresolved(&files, &[], json!({"todo_include_todos": true}), None).await;
+        let (mut document, _) = documents.remove(2);
+        resolve(&mut document.children, &targets, list);
+        document
+    };
+    let urls = |document: &Document| -> Vec<String> {
+        document
+            .descendants()
+            .filter_map(|n| match n {
+                Node::Link(l) => Some(l.url.clone()),
+                Node::Image(i) => Some(i.url.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let expected = |sub: &str, b: &str| {
+        [
+            &format!("{sub}a.md#lab"),
+            &format!("{sub}other.md"),
+            &format!("{sub}f.txt"),
+            &format!("{sub}other.md#x"),
+            &format!("{sub}a.md#lab"),
+            "https://x.y/a#b",
+            b,
+            &format!("{sub}p.png?v=1"),
+            &format!("{sub}a.md#todo-1"),
+        ]
+        .map(str::to_owned)
+    };
+    let list = run("b.md").await;
+    assert_eq!(urls(&list), expected("sub/", "#c"));
+    let kinds: Vec<_> = list.descendants().map(Node::kind).collect();
+    // Its anchors are on its page, and it does not list itself.
+    assert!(kinds.iter().all(|k| k != "anchor"), "{kinds:?}");
+    assert_eq!(kinds.iter().filter(|k| *k == "admonition").count(), 1);
+    let customs = |document: &Document| -> Vec<String> {
+        let customs = document.descendants().filter_map(|n| match n {
+            Node::Custom(c) => Some(c.kind.clone()),
+            _ => None,
+        });
+        customs.collect()
+    };
+    assert_eq!(customs(&list), ["kbd"]);
+    let list = run("z/y/b.md").await;
+    assert_eq!(urls(&list), expected("../../sub/", "../../b.md#c"));
+}
+
+#[test]
+fn moved_urls_lead_to_the_same_place() {
+    for (url, from, to, expected) in [
+        // Directories.
+        ("./", "sub/a.md", "sub/b.md", "./"),
+        ("./", "a.md", "b.md", "./"),
+        ("../guide/", "sub/a.md", "guide/c.md", "./"),
+        ("../guide", "sub/a.md", "guide/b.md", "../guide"),
+        ("../", "sub/a.md", "b.md", "./"),
+        ("..", "sub/a.md", "b.md", "./"),
+        ("../", "sub/a.md", "z/b.md", "../"),
+        ("../../", "x/y/a.md", "x/y/z/b.md", "../../../"),
+        ("img/", "sub/a.md", "b.md", "sub/img/"),
+        // Above the source directory.
+        ("../README.md", "a.md", "dev/b.md", "../../README.md"),
+        ("../../x/y.md#z", "dev/a.md", "b.md", "../x/y.md#z"),
+        // Names with characters that mean something in a URL.
+        ("p.png", "c#/a.md", "b.md", "c%23/p.png"),
+        ("p%20q.png", "100%/a.md", "b.md", "100%25/p%20q.png"),
+        ("p.png", "c#/a.md", "c#/d/b.md", "../p.png"),
+        ("#x", "c?/a.md", "b.md", "c%3F/a.md#x"),
+        ("#x", "sub/a.md", "sub/b.md", "a.md#x"),
+        // Not relative.
+        ("/p.png", "sub/a.md", "b.md", "/p.png"),
+        ("mailto:me@x.y", "sub/a.md", "b.md", "mailto:me@x.y"),
+    ] {
+        let moved = crate::roles::move_url(url, from, to);
+        assert_eq!(moved, expected, "{url} from {from} to {to}");
+    }
+}
+
+/// A problem in a to-do is reported where it is written, not at each list.
+#[tokio::test]
+async fn problems_in_todos_are_reported_once() {
+    let out = build(
+        &[
+            (
+                "a.md",
+                "```{todo}\nSee {eq}`none` and {ref}`nowhere`.\n```\n",
+            ),
+            ("b.md", "```{todolist}\n```\n"),
+        ],
+        json!({"todo_include_todos": true}),
+    )
+    .await;
+    assert_eq!(out[0].1.len(), 1, "{:?}", out[0].1);
+    assert!(out[1].1.is_empty(), "{:?}", out[1].1);
+    let optional = |d: &Document| -> Vec<bool> {
+        let references = d.descendants().filter_map(|n| match n {
+            Node::PendingReference(r) => Some(r.optional),
+            _ => None,
+        });
+        references.collect()
+    };
+    assert_eq!(optional(&out[0].0), [false]);
+    assert_eq!(optional(&out[1].0), [true]);
+}
+
 #[tokio::test]
 async fn glossary_terms_and_references() {
     let options = json!({"numfig": true});
