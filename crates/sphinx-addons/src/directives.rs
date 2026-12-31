@@ -726,6 +726,7 @@ impl<'a> Expand<'a> {
         let reversed = d.flag("reversed");
         self.notes.toctrees.push(json!({
             "entries": entries.clone(),
+            "caption": d.option("caption").map(str::trim).filter(|c| !c.is_empty()),
             "numbered": numbered,
             "reversed": reversed,
         }));

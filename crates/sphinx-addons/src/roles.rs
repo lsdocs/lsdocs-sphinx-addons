@@ -347,6 +347,7 @@ impl<'a> Site<'a> {
                     .into_iter()
                     .flatten()
                     .map(|tree| Tree {
+                        caption: tree["caption"].as_str().map(str::to_owned),
                         documents: resolve_entries(
                             &docs,
                             source,
@@ -380,6 +381,24 @@ impl<'a> Site<'a> {
     /// The documents the toctrees of `doc` name, hidden or not, in order.
     pub fn toctree_documents(&self, doc: &str) -> Vec<&str> {
         toctree_documents(&self.trees, doc)
+    }
+
+    /// What the toctrees of `doc` name, as `nav_children` lists it: source
+    /// paths, those of a toctree with a caption in a group it titles.
+    pub fn toctree_children(&self, doc: &str) -> Vec<Value> {
+        let mut children = Vec::new();
+        for tree in self.trees.get(doc).into_iter().flatten() {
+            let pages = tree.documents.iter().map(|d| json!(format!("/{d}")));
+            match &tree.caption {
+                Some(_) if tree.documents.is_empty() => {}
+                Some(caption) => children.push(json!({
+                    "title": caption,
+                    "children": pages.collect::<Vec<_>>(),
+                })),
+                None => children.extend(pages),
+            }
+        }
+        children
     }
 
     /// The number of section `id` in `doc`, as `1.2`, if it has one.
@@ -1282,9 +1301,10 @@ fn url_segment(name: &str) -> String {
         .replace('?', "%3F")
 }
 
-/// A toctree, resolved: the documents it names and how deep `:numbered:`
-/// numbers them (0 for not at all).
+/// A toctree, resolved: its caption, the documents it names and how deep
+/// `:numbered:` numbers them (0 for not at all).
 pub(crate) struct Tree {
+    caption: Option<String>,
     documents: Vec<String>,
     numbered: u64,
 }

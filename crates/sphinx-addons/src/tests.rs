@@ -968,6 +968,46 @@ async fn numbered_toctrees_and_navigation() {
     assert_eq!(plain_text(&sub.children), "1.2. Sub");
 }
 
+/// The pages of a captioned toctree are a group in the navigation.
+#[tokio::test]
+async fn captions_group_the_navigation() {
+    let out = build(
+        &[
+            (
+                "index.rst",
+                "Home\n====\n\n\
+                 .. toctree::\n\n   one\n\n\
+                 .. toctree::\n   :caption: Guide\n   :hidden:\n\n   two\n\n\
+                 .. toctree::\n   :caption: Guide\n   :glob:\n\n   sub/*\n\n\
+                 .. toctree::\n\n   three\n\n\
+                 .. toctree::\n   :caption: Links\n\n   Site <https://example.com>\n",
+            ),
+            (
+                "one.md",
+                "---\nnav_children: [two.md]\n---\n\n# One\n\n\
+                 ```{toctree}\n:caption: Mine\nthree\n```\n",
+            ),
+            ("sub/a.md", "# A\n"),
+            ("sub/b.md", "# B\n"),
+            ("three.md", "# Three\n"),
+            ("two.md", "# Two\n"),
+        ],
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        out[0].0.metadata["nav_children"],
+        json!([
+            "/one.md",
+            {"title": "Guide", "children": ["/two.md"]},
+            {"title": "Guide", "children": ["/sub/a.md", "/sub/b.md"]},
+            "/three.md",
+        ])
+    );
+    // A page's own list wins.
+    assert_eq!(out[1].0.metadata["nav_children"], json!(["two.md"]));
+}
+
 /// The ids a tree's anchors and object targets have, in order.
 fn anchor_ids(value: &Value) -> Vec<String> {
     let mut out = Vec::new();

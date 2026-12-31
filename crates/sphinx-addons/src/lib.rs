@@ -61,7 +61,7 @@
 //! | `centered` | A `custom:centered` node with a bold paragraph. |
 //! | `hlist` | A `custom:hlist` node whose children are the columns: the bullet list in its content, split. |
 //! | `glossary` | A `custom:glossary` node around a definition list of its entries, its content read as Sphinx reads it: lines not indented are terms (several in a row share a definition; `term : classifier` hides the classifier), the indented lines below them the definition. Terms are inline markup and definitions blocks, parsed by the document's parser (`host/parse`); each term gets an id (`term-<term>`) for `term` references and a main index entry. `:sorted:` sorts the entries by their first term. |
-//! | `toctree` | A `custom:toctree` node with a nested list of links to the documents it names (their titles, and their sections to `:maxdepth:`), unless `:hidden:`. `:glob:`, `:caption:`, `:titlesonly:` and `:reversed:` work as in Sphinx. The pages a page's toctrees name (hidden ones too) become its `nav_children`, which `transform-nav` follows; `:numbered:` numbers their sections (`1.2. Title`), with the pages each one's toctrees name after its sections. |
+//! | `toctree` | A `custom:toctree` node with a nested list of links to the documents it names (their titles, and their sections to `:maxdepth:`), unless `:hidden:`. `:glob:`, `:caption:`, `:titlesonly:` and `:reversed:` work as in Sphinx. The pages a page's toctrees name (hidden ones too) become its `nav_children`, which `transform-nav` follows, those of a toctree with a `:caption:` in a group it titles; `:numbered:` numbers their sections (`1.2. Title`), with the pages each one's toctrees name after its sections. |
 //! | `index` | An anchor, and index entries (`single`, `pair`, `triple`, `see`, `seealso`; `!` for main entries) for the generated index page, `genindex.md`. |
 //! | `rubric` | A `custom:rubric` paragraph, or heading with `:heading-level:` (as `html_tag`). |
 //! | `math` | Display math; with `:label:` (or the `math_number_all` option) it is numbered (`\tag{n}`) and gets the id `equation-<label>` for `eq`. |
@@ -1007,12 +1007,8 @@ impl RewriteDocument for Apply {
         let site = roles::Site::new(collected, &ctx.project().files, &options);
         // The pages toctrees name are this page's children in the
         // navigation (`transform-nav`), unless the page says otherwise.
-        let named = site.toctree_documents(&document.source);
-        if options.toctree_nav && !named.is_empty() {
-            let children: Vec<Value> = named
-                .iter()
-                .map(|source| Value::String(format!("/{source}")))
-                .collect();
+        let children = site.toctree_children(&document.source);
+        if options.toctree_nav && !children.is_empty() {
             document
                 .metadata
                 .entry("nav_children".to_owned())
