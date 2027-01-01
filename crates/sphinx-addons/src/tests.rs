@@ -330,6 +330,14 @@ async fn admonitions_have_labels() {
         );
         assert_eq!(t[1]["kind"], directive);
     }
+    // A name that has no ASCII letters.
+    let t = same(
+        ".. seealso::\n   :name: \u{437}\u{430} \u{43c}\u{435}\n\n   Text.\n",
+        "```{seealso}\n:name: \u{437}\u{430} \u{43c}\u{435}\n\nText.\n```\n",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(t[0]["id"], "\u{437}\u{430}-\u{43c}\u{435}");
 }
 
 #[tokio::test]

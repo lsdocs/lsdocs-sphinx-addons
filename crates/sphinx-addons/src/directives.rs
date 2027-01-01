@@ -887,9 +887,14 @@ pub(crate) fn admonition(
 
 /// `node`, after the label the option `name` of `d` gives it.
 fn labelled(d: &Parts, node: Node) -> Vec<Node> {
-    let label = d
-        .option("name")
-        .map(|name| object_target(&lsdocs_rst::make_id(name), "label", name));
+    let label = d.option("name").map(|name| {
+        // An id has only ASCII letters; a name without any is its own.
+        let mut id = lsdocs_rst::make_id(name);
+        if id.is_empty() {
+            id = name.split_whitespace().collect::<Vec<_>>().join("-");
+        }
+        object_target(&id, "label", name)
+    });
     label.into_iter().chain([node]).collect()
 }
 
