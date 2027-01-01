@@ -298,6 +298,7 @@ pub fn plugin() -> Plugin {
             Hook::document("only", Stage::Generate)
                 .priority(600)
                 .reads_directive("only")
+                .reads_format()
                 .writes_all_nodes(),
             Only,
         )
@@ -308,10 +309,12 @@ pub fn plugin() -> Plugin {
             // records. Writes the labels and standard objects the document
             // defines to `link-targets`. In `draft`, late (700): after the
             // hooks that bring content in (apidoc's doc comments at 500,
-            // extras' tab sets at 600), so it is collected too.
+            // extras' tab sets at 600), so it is collected too. What they
+            // bring in may hold an `only`: it reads the format, as `apply`.
             reads_syntax(Hook::document("collect", Stage::Draft).priority(Priority::LATE))
                 .reads_nodes(TREE_KINDS)
                 .reads_metadata(&["title"])
+                .reads_format()
                 .writes(&PAGES)
                 .writes(&LINK_TARGETS),
             Collect,
@@ -361,6 +364,7 @@ pub fn plugin() -> Plugin {
                 .reads_nodes([Kind::CodeBlock])
                 .reads_nodes(TREE_KINDS)
                 .reads_metadata(&["nav_children"])
+                .reads_format()
                 .reads(&SITE)
                 .writes_all_nodes()
                 .writes_metadata(&["nav_children"]),
@@ -445,6 +449,9 @@ pub struct Apply;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Options {
+    /// The tags the format sets for `only`; not a setting.
+    #[serde(skip)]
+    pub format_tags: Vec<String>,
     pub file_access: bool,
     pub tags: Vec<String>,
     pub todo_include_todos: bool,
@@ -461,6 +468,7 @@ pub(crate) struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            format_tags: Vec::new(),
             file_access: true,
             tags: Vec::new(),
             todo_include_todos: false,
@@ -483,6 +491,15 @@ impl Options {
             return Ok(Self::default());
         }
         Self::deserialize(value).map_err(|e| PluginError::new(format!("invalid options: {e}")))
+    }
+
+    /// The options for a hook that settles an `only`, which reads the
+    /// format.
+    fn for_format(ctx: &Context) -> Result<Self, PluginError> {
+        Ok(Self {
+            format_tags: directives::format_tags(ctx.format()?),
+            ..Self::read(ctx.settings())?
+        })
     }
 
     /// The `numref` format for `kind` (`figure`, `table`, `code-block`).
@@ -876,7 +893,7 @@ impl RewriteDocument for Only {
         out: &mut DocumentOutput<Rewrite>,
         ctx: &Context,
     ) -> PluginResult<()> {
-        let options = Options::read(ctx.settings())?;
+        let options = Options::for_format(ctx)?;
         for diagnostic in directives::settle_only(&mut document.children, &options) {
             out.diagnostic(diagnostic);
         }
@@ -891,7 +908,7 @@ impl InspectDocument for Collect {
         out: &mut DocumentOutput,
         ctx: &Context,
     ) -> PluginResult<()> {
-        let options = Options::read(ctx.settings())?;
+        let options = Options::for_format(ctx)?;
         let mut document = doc.clone();
         adopt(&mut document.children, &syntax());
         directives::std_domain::parse_pieces(&mut document, ctx).await;
@@ -1000,7 +1017,7 @@ impl RewriteDocument for Apply {
         out: &mut DocumentOutput<Rewrite>,
         ctx: &Context,
     ) -> PluginResult<()> {
-        let options = Options::read(ctx.settings())?;
+        let options = Options::for_format(ctx)?;
         adopt(&mut document.children, &syntax());
         directives::std_domain::parse_pieces(document, ctx).await;
         let (notes, mut diagnostics) = expand(document, &options, ctx);
