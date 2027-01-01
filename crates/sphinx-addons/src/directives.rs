@@ -9,7 +9,7 @@ use lsdocs_plugin_sdk::doctree::{
     Admonition, Anchor, Caption, CodeBlock, Collapsible, Custom, Document, Figure, List, Math,
     Node, Paragraph, Span, Strong, text,
 };
-use lsdocs_plugin_sdk::protocol::{Diagnostic, ProjectInfo};
+use lsdocs_plugin_sdk::protocol::{Diagnostic, FormatInfo, ProjectInfo};
 use serde_json::{Value, json};
 
 use crate::{Options, warning};
@@ -1021,10 +1021,7 @@ fn only(
     options: &Options,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> bool {
-    let mut tags: Vec<String> = ["html", "format_html", "builder_html"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut tags = options.format_tags.clone();
     tags.extend(options.tags.iter().cloned());
     tags::evaluate(argument, &tags).unwrap_or_else(|e| {
         diagnostics.push(warning(
@@ -1033,6 +1030,24 @@ fn only(
         ));
         false
     })
+}
+
+/// The tags that `format` sets: its name and that of its markup (`pdf`
+/// and `typst`), each also after `format_` and `builder_`, as Sphinx sets
+/// them, and `print` for the formats of a printed page.
+pub(crate) fn format_tags(format: &FormatInfo) -> Vec<String> {
+    let mut names = vec![format.name.as_str()];
+    if format.markup != format.name {
+        names.push(&format.markup);
+    }
+    let mut tags: Vec<String> = ["", "format_", "builder_"]
+        .iter()
+        .flat_map(|prefix| names.iter().map(move |name| format!("{prefix}{name}")))
+        .collect();
+    if matches!(format.markup.as_str(), "latex" | "typst") {
+        tags.push("print".into());
+    }
+    tags
 }
 
 /// Replaces each `only` in `nodes`, however deep, by its content if its

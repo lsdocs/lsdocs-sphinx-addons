@@ -3,10 +3,11 @@
 use lsdocs_plugin_sdk::Priority;
 use lsdocs_plugin_sdk::doctree::{Document, Link, Node, plain_text};
 use lsdocs_plugin_sdk::protocol::{
-    Diagnostic, DirectiveSyntax, InitializeParams, ProjectInfo, Stage,
+    CollectionParams, Diagnostic, DirectiveSyntax, FormatInfo, HookDocumentParams,
+    InitializeParams, ProjectInfo, Stage,
 };
 use lsdocs_plugin_sdk::relative_path;
-use lsdocs_plugin_sdk::testing::{context_with_parsers, run};
+use lsdocs_plugin_sdk::testing::{self, context_with_parsers, run};
 use serde_json::{Value, json};
 
 use super::{LinkTargetEntry, Options, directives, plugin, syntax};
@@ -431,6 +432,7 @@ async fn only_leaves_its_content_to_the_other_plugins() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let options = Options {
         tags: vec!["draft".into()],
+        format_tags: directives::format_tags(&FormatInfo::default()),
         ..Options::default()
     };
     let diagnostics = directives::settle_only(&mut document.children, &options);
@@ -449,6 +451,80 @@ async fn only_leaves_its_content_to_the_other_plugins() {
         ["invalid \"only\" expression \"html and\": unexpected end"]
     );
     assert!(diagnostics[0].span.is_some());
+}
+
+/// The same page in a build of each format, also where `only` comes in
+/// after the hook of that name.
+#[tokio::test]
+async fn only_follows_the_format() {
+    let conditions = [
+        "html",
+        "latex",
+        "pdf",
+        "typst",
+        "print",
+        "builder_html",
+        "not html",
+        "format_latex or format_pdf",
+    ];
+    let page = |also: &str| -> Document {
+        let blocks: String = (1..)
+            .zip(conditions)
+            .map(|(n, c)| format!(".. only:: {c}{also}\n\n   {n}\n\n"))
+            .collect();
+        let (document, diagnostics) = lsdocs_parser_rst::parse("a.rst", &blocks, None, &syntax());
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        document
+    };
+    let format = |name: &str, markup: &str| FormatInfo {
+        name: name.into(),
+        markup: markup.into(),
+    };
+    let setup =
+        |options| lsdocs_plugin_sdk::Setup::with_settings(InitializeParams::default(), options);
+    for (format, kept) in [
+        (format("html", "html"), "1 6"),
+        (format("latex", "latex"), "2 5 7 8"),
+        (format("pdf", "typst"), "3 4 5 7 8"),
+    ] {
+        let name = format.name.clone();
+        let text = |document: &Document| -> String {
+            let blocks: Vec<_> = document
+                .children
+                .iter()
+                .map(|n| plain_text(std::slice::from_ref(n)))
+                .collect();
+            blocks.join(" ")
+        };
+        let ctx = testing::context_for(&setup(Value::Null), format.clone());
+        let out = run(&plugin(), &ctx, vec![page("")]).await.unwrap();
+        assert_eq!(text(&out.documents[0].0), kept, "{name}");
+
+        // `apply` alone, as for a doc comment's.
+        let params = HookDocumentParams {
+            hook: "apply".into(),
+            document: page(""),
+            format: format.clone(),
+        };
+        plugin()
+            .collection(
+                CollectionParams {
+                    name: "sphinx-addons-site".into(),
+                    entries: Vec::new(),
+                    format: format.clone(),
+                },
+                &ctx,
+            )
+            .await
+            .unwrap();
+        let result = plugin().hook_document(params, &ctx).await.unwrap();
+        assert_eq!(text(&result.document.unwrap()), kept, "{name}");
+
+        // The setting's tags hold in each.
+        let ctx = testing::context_for(&setup(json!({"tags": ["draft"]})), format);
+        let out = run(&plugin(), &ctx, vec![page(" or draft")]).await.unwrap();
+        assert_eq!(text(&out.documents[0].0), "1 2 3 4 5 6 7 8", "{name}");
+    }
 }
 
 #[tokio::test]
@@ -2029,7 +2105,7 @@ fn declares_hooks() {
                 "scope": "document",
                 "stage": "generate",
                 "priority": 600,
-                "reads": [{"directive": "only"}],
+                "reads": [{"directive": "only"}, {"format": {}}],
                 "writes": [{"node": "*"}]
             },
             {
@@ -2040,7 +2116,7 @@ fn declares_hooks() {
                 "reads": reads(&[
                     &syntax_items,
                     &tree,
-                    &[json!({"metadata": "title"})],
+                    &[json!({"metadata": "title"}), json!({"format": {}})],
                 ]),
                 "writes": [pages, link_targets]
             },
@@ -2071,6 +2147,7 @@ fn declares_hooks() {
                     &tree,
                     &[
                         json!({"metadata": "nav_children"}),
+                        json!({"format": {}}),
                         site.clone(),
                     ],
                 ]),
