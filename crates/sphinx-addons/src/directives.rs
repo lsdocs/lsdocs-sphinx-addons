@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use lsdocs_plugin_sdk::doctree::{
-    Admonition, Anchor, Caption, CodeBlock, Custom, Document, Figure, List, Math, Node, Paragraph,
-    Span, Strong, text,
+    Admonition, Anchor, Caption, CodeBlock, Collapsible, Custom, Document, Figure, List, Math,
+    Node, Paragraph, Span, Strong, text,
 };
 use lsdocs_plugin_sdk::protocol::{Diagnostic, ProjectInfo};
 use serde_json::{Value, json};
@@ -109,6 +109,12 @@ impl Parts {
 
     fn flag(&self, name: &str) -> bool {
         self.options.contains_key(name)
+    }
+
+    /// Whether the admonition folds: its option `collapsible`.
+    fn collapsible(&self) -> Option<Collapsible> {
+        self.option("collapsible")
+            .map(|value| Collapsible::from_option(Some(value)))
     }
 }
 
@@ -304,12 +310,11 @@ impl<'a> Expand<'a> {
                     body.push(paragraph(explanation, d.span));
                 }
                 body.append(&mut children);
-                vec![admonition(
-                    &d.kind,
-                    format!("{label} {version}"),
-                    body,
-                    d.span,
-                )]
+                let title = Some(format!("{label} {version}"));
+                labelled(
+                    &d,
+                    admonition(&d.kind, title, body, d.span, d.collapsible()),
+                )
             }
             "seealso" => {
                 let mut body = Vec::new();
@@ -317,7 +322,10 @@ impl<'a> Expand<'a> {
                     body.push(paragraph(std::mem::take(&mut d.argument_nodes), d.span));
                 }
                 body.append(&mut children);
-                vec![admonition("seealso", "See also".into(), body, d.span)]
+                labelled(
+                    &d,
+                    admonition("seealso", None, body, d.span, d.collapsible()),
+                )
             }
             "todo" => {
                 if !self.options.todo_include_todos {
@@ -331,10 +339,11 @@ impl<'a> Expand<'a> {
                 self.notes.todos.push(json!({
                     "anchor": id,
                     "children": children,
+                    "collapsible": d.collapsible(),
                 }));
                 vec![
                     anchor(&id),
-                    admonition("todo", "Todo".into(), children, d.span),
+                    admonition("todo", None, children, d.span, d.collapsible()),
                 ]
             }
             // What came in after `settle_only`, in a doc comment say.
@@ -859,13 +868,34 @@ fn custom(kind: &str, children: Vec<Node>, span: Option<Span>) -> Node {
     })
 }
 
-fn admonition(kind: &str, title: String, children: Vec<Node>, span: Option<Span>) -> Node {
+/// An admonition; without a title, the renderer gives it its kind's.
+pub(crate) fn admonition(
+    kind: &str,
+    title: Option<String>,
+    children: Vec<Node>,
+    span: Option<Span>,
+    collapsible: Option<Collapsible>,
+) -> Node {
     Node::Admonition(Admonition {
         span,
         kind: kind.into(),
-        title: Some(title),
+        title,
+        collapsible,
         children,
     })
+}
+
+/// `node`, after the label the option `name` of `d` gives it.
+fn labelled(d: &Parts, node: Node) -> Vec<Node> {
+    let label = d.option("name").map(|name| {
+        // An id has only ASCII letters; a name without any is its own.
+        let mut id = lsdocs_rst::make_id(name);
+        if id.is_empty() {
+            id = name.split_whitespace().collect::<Vec<_>>().join("-");
+        }
+        object_target(&id, "label", name)
+    });
+    label.into_iter().chain([node]).collect()
 }
 
 /// `nodes` without the text `prefix` at their start, and the whitespace

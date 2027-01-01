@@ -108,7 +108,16 @@ pub(crate) fn option(directive: &str, option: &str) -> Option<&'static str> {
         (_, "emphasize-lines") => "Lines to highlight, e.g. `1,3-5`.",
         (_, "caption") => "A caption above the code.",
         (_, "name") => "A target name, for references to the element.",
+        (
+            "versionadded" | "versionchanged" | "deprecated" | "versionremoved" | "seealso"
+            | "todo",
+            "class",
+        ) => "Accepted; ignored.",
         (_, "class") => "Classes to add to the element.",
+        (_, "collapsible") => {
+            "Lets the reader fold the admonition: `open` starts open, \
+             `closed` (or any other value, or none) closed."
+        }
         (_, "dedent") => {
             "Removes this many spaces of indentation from each line \
              (without a value, the indentation the lines share)."
