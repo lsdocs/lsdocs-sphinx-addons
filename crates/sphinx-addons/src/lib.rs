@@ -54,7 +54,7 @@
 //! | `code-block`, `sourcecode` | A code block; `:caption:` makes it a figure, `:name:` gives it an id. `:linenos:`, `:lineno-start:` and `:emphasize-lines:` go to the code block's `info`. |
 //! | `literalinclude` | A code block from a file (`:lines:`, `:start-after:`, `:start-at:`, `:end-before:`, `:end-at:`, `:lineno-match:`, `:dedent:`, `:prepend:`, `:append:`, and those of `code-block`). The language defaults to the file's extension. |
 //! | `highlight` | Sets the language of later code blocks that have none. |
-//! | `versionadded`, `versionchanged`, `deprecated`, `versionremoved` | An admonition titled "Added in version 2.0" and the like. |
+//! | `versionadded`, `versionchanged`, `deprecated`, `versionremoved` | An admonition titled "Added in version 2.0" and the like. Options of these, `seealso` and `todo`: `:collapsible:` (the reader can fold it; `open` starts open), `:class:` and `:name:`. |
 //! | `seealso` | A `seealso` admonition. |
 //! | `todo`, `todolist` | A `todo` admonition, and the list of every todo, if `todo_include_todos` is on; nothing otherwise. |
 //! | `only` | Its content if its tag expression is true (`html and not draft`); tags are `html`, `format_html`, `builder_html` and those of the `tags` option. |
@@ -575,6 +575,7 @@ pub(crate) fn syntax() -> Syntax {
         options: option_kinds([("linenothreshold", Value), ("force", Flag)]),
         ..directive("highlight")
     });
+    let admonition = [("class", Value), ("name", Required), ("collapsible", Value)];
     for name in [
         "versionadded",
         "versionchanged",
@@ -586,6 +587,7 @@ pub(crate) fn syntax() -> Syntax {
             optional_arguments: 1,
             final_argument_whitespace: true,
             argument: ArgumentSyntax::Inline,
+            options: option_kinds(admonition),
             content: blocks,
             ..directive(name)
         });
@@ -594,11 +596,12 @@ pub(crate) fn syntax() -> Syntax {
         optional_arguments: 1,
         final_argument_whitespace: true,
         argument: ArgumentSyntax::Inline,
+        options: option_kinds(admonition),
         content: blocks,
         ..directive("seealso")
     });
     directives.push(DirectiveSyntax {
-        options: option_kinds([("class", Value), ("name", Required)]),
+        options: option_kinds(admonition),
         content: blocks,
         ..directive("todo")
     });

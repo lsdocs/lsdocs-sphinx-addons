@@ -109,6 +109,10 @@ pub(crate) fn option(directive: &str, option: &str) -> Option<&'static str> {
         (_, "caption") => "A caption above the code.",
         (_, "name") => "A target name, for references to the element.",
         (_, "class") => "Classes to add to the element.",
+        (_, "collapsible") => {
+            "Lets the reader fold the admonition: `open` starts open, \
+             `closed` (or any other value, or none) closed."
+        }
         (_, "dedent") => {
             "Removes this many spaces of indentation from each line \
              (without a value, the indentation the lines share)."

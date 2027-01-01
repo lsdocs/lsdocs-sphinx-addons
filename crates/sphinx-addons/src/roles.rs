@@ -14,7 +14,7 @@ use lsdocs_plugin_sdk::protocol::Diagnostic;
 use lsdocs_plugin_sdk::relative_path;
 use serde_json::{Value, json};
 
-use crate::directives::{Notes, glob};
+use crate::directives::{Notes, admonition, glob};
 use crate::{LinkTargetEntry, Options, warning};
 
 /// The roles handled here.
@@ -1178,12 +1178,9 @@ impl<'a> Site<'a> {
                         text(".)"),
                     ],
                 }));
-                out.push(Node::Admonition(lsdocs_plugin_sdk::doctree::Admonition {
-                    span,
-                    kind: "todo".into(),
-                    title: Some("Todo".into()),
-                    children: body,
-                }));
+                let collapsible =
+                    serde_json::from_value(todo["collapsible"].clone()).unwrap_or_default();
+                out.push(admonition("todo", None, body, span, collapsible));
             }
         }
         out

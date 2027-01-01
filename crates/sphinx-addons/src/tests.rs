@@ -221,7 +221,115 @@ async fn version_notes_and_see_also() {
     assert_eq!(t[1]["title"], "Deprecated since version 3.1");
     assert_eq!(t[1]["children"][0]["children"][0]["value"], "Use other.");
     assert_eq!(t[2]["kind"], "seealso");
-    assert_eq!(t[2]["title"], "See also");
+}
+
+/// The top-level admonitions of `rst` and `md`, which are to-do lists of
+/// both: the same but for the links.
+async fn admonitions(rst: &str, md: &str) -> Vec<Value> {
+    let options = json!({"todo_include_todos": true});
+    let out = build(&[("a.rst", rst), ("a.md", md)], options).await;
+    let of = |document: &Document| -> Vec<Value> {
+        let nodes = document.children.iter().filter_map(|n| match n {
+            Node::Admonition(a) => Some(json!({
+                "kind": a.kind, "title": a.title, "collapsible": a.collapsible,
+                "text": plain_text(a.children[..1.min(a.children.len())].iter()
+                    .flat_map(Node::children).cloned().collect::<Vec<_>>().as_slice()),
+            })),
+            _ => None,
+        });
+        nodes.collect()
+    };
+    for (_, diagnostics) in &out {
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+    assert_eq!(of(&out[0].0), of(&out[1].0));
+    of(&out[0].0)
+}
+
+/// The renderer titles an admonition that is only its kind's name, so that
+/// a setting can; what a title adds to it stays.
+#[tokio::test]
+async fn kinds_titles_are_the_renderers() {
+    let found = admonitions(
+        ".. seealso:: That.\n\n.. todo:: This.\n\n.. todolist::\n\n.. versionadded:: 1.0\n",
+        "```{seealso} That.\n```\n\n```{todo}\nThis.\n```\n\n```{todolist}\n```\n\n\
+         ```{versionadded} 1.0\n```\n",
+    )
+    .await;
+    let titles: Vec<_> = found
+        .iter()
+        .map(|a| (a["kind"].as_str().unwrap(), a["title"].as_str()))
+        .collect();
+    // The list has the to-do of both documents.
+    assert_eq!(
+        titles,
+        [
+            ("seealso", None),
+            ("todo", None),
+            ("todo", None),
+            ("todo", None),
+            ("versionadded", Some("Added in version 1.0")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn collapsible_on_its_admonitions() {
+    for directive in [
+        "versionadded",
+        "versionchanged",
+        "deprecated",
+        "versionremoved",
+        "seealso",
+        "todo",
+    ] {
+        // A to-do has no argument.
+        let argument = if directive == "todo" { "" } else { " 1.0" };
+        for (option, expected) in [
+            (":collapsible: open", json!("open")),
+            (":collapsible: no", json!("closed")),
+            (":collapsible:", json!("closed")),
+            (":class: x", Value::Null),
+        ] {
+            let found = admonitions(
+                &format!(".. {directive}::{argument}\n   {option}\n\n   Text.\n\n.. todolist::\n"),
+                &format!(
+                    "```{{{directive}}}{argument}\n{option}\n\nText.\n```\n\n```{{todolist}}\n```\n"
+                ),
+            )
+            .await;
+            // A to-do is in its list twice, from both documents.
+            assert_eq!(found.len(), if directive == "todo" { 3 } else { 1 });
+            for node in found {
+                assert_eq!(node["collapsible"], expected, "{directive} {option}");
+                let text = if directive == "seealso" {
+                    "1.0"
+                } else {
+                    "Text."
+                };
+                assert_eq!(node["text"], text, "{directive} {option}");
+            }
+        }
+    }
+}
+
+/// Their option `name` is a label.
+#[tokio::test]
+async fn admonitions_have_labels() {
+    for directive in ["versionadded", "deprecated", "seealso"] {
+        let t = same(
+            &format!(".. {directive}:: 1.0\n   :name: My Label\n\n   Text.\n"),
+            &format!("```{{{directive}}} 1.0\n:name: My Label\n\nText.\n```\n"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(
+            t[0],
+            json!({"type": "object_target", "id": "my-label", "domain": "std",
+                   "kind": "label", "name": "My Label"})
+        );
+        assert_eq!(t[1]["kind"], directive);
+    }
 }
 
 #[tokio::test]
